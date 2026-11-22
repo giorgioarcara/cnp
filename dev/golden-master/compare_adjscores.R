@@ -151,7 +151,7 @@ run_es_comparison = function(n){
   list(label = paste0("ES(n=", n, ")"), seed = NA, sex_type = NA, ok = length(diff) == 0, diff = diff)
 }
 
-results = c(results, lapply(c(100, 200, 500), run_es_comparison)) # n < ~70 leaves oTL undefined, see tolLimits.obs()
+results = c(results, lapply(c(100, 200, 500), run_es_comparison)) # n < 59 leaves oTL undefined, see tolLimits.obs()
 
 ## ---- report ----------------------------------------------------------------
 

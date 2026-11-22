@@ -18,20 +18,22 @@
 #'   small for an outer tolerance limit to exist.
 #' @export
 tolLimits.obs <- function(n){
+  # The r-th order statistic of n U(0,1) draws is Beta(r, n-r+1), so
+  # p1 = P(U(r1) <= q) and p2 = P(1 - U(r2) <= 1-q), with 1 - U(r) ~ Beta(n-r+1, r).
   q <- 0.05
   r1 <- r2 <- 0
-  p1 <- pbeta(q, shape1=r1, shape2=n-(r1+1), lower.tail=T)
+  p1 <- pbeta(q, shape1=r1, shape2=n-r1+1, lower.tail=T)
   while(p1 >= 0.95){
     r1 <- r1+1
-    p1 <- pbeta(q, shape1=r1, shape2=n-(r1+1), lower.tail=T)
+    p1 <- pbeta(q, shape1=r1, shape2=n-r1+1, lower.tail=T)
   }
   r1 <- r1-1
-  p1 <- pbeta(q, shape1=r1, shape2=n-(r1+1), lower.tail=T)
+  p1 <- pbeta(q, shape1=r1, shape2=n-r1+1, lower.tail=T)
 
-  p2 <- pbeta(1-q, shape1=n-(r2+1), shape2=r2, lower.tail=T)
+  p2 <- pbeta(1-q, shape1=n-r2+1, shape2=r2, lower.tail=T)
   while(p2<=0.95){
     r2 <- r2+1
-    p2 <- pbeta(1-q, shape1=n-(r2+1), shape2=r2, lower.tail=T)
+    p2 <- pbeta(1-q, shape1=n-r2+1, shape2=r2, lower.tail=T)
   }
   if(r1 == 0) r1 <- 'not defined'
 

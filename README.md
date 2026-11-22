@@ -17,6 +17,9 @@ regression-based norms and to test new normative methods.
   (`sample.coef.unif()`, `sample.demo.unif()`, `sample.demo.cond()`,
   `sample.transf()`) for generating synthetic normative data with a known
   ground-truth model, useful for testing and teaching these methods.
+- **Reliability simulation** — `simulate_scores()` and `simulate_obs()` simulate
+  true and observed scores under Classical Test Theory for a given reliability,
+  useful to illustrate measurement error (e.g. in teaching).
 - **Supporting utilities** — common predictor transformations
   (`cube()`, `quadr()`, `logm100()`, `log10m100()`, `log10mAve()`, `inv()`,
   `poly2()`, `zero()`), plus helpers like `group_v()`, `progress_bar()`, and

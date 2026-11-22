@@ -8,8 +8,9 @@
 \description{
 Functions for psychometric normative data in clinical neuropsychology,
 including regression-based adjustment methods (Arcara 2024, Capitani
-1987), the Equivalent Scores classification method, and data-simulation
-helpers for testing/teaching these methods.
+1987), the Equivalent Scores classification method, data-simulation
+helpers for testing/teaching these methods, and helpers to simulate true
+and observed scores with a given reliability (Classical Test Theory).
 }
 \author{
 \strong{Maintainer}: Giorgio Arcara \email{giorgio.arcara@gmail.com}

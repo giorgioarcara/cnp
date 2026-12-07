@@ -6,6 +6,11 @@ except the RCI scaffold in `R/rci.R` (marked `@keywords internal`, not exported)
 This note started as the design for the change-detection (RCI) methods and was
 then generalized to the whole package. The RCI-specific material is now §8.1.
 
+Revised 2026-12-07: statistic, percentile, p-value and verdict are now separate
+quantities (§2), `classify()` cuts the percentile scale, and `predict()` has one
+required column, `percentile` (§3, §5). Open questions 1–4 and 8 are updated
+accordingly (§12).
+
 Source material being folded in:
 
 - `2026-ICC-RCI/R_functions/change_functions.R`: `RCI`, `mRCI`, `RCI_ICC`,
@@ -51,17 +56,19 @@ score…), the distribution their score *should* come from:
 | Percentile norms | — | empirical quantiles (overall / by stratum) | empirical |
 
 Once a model can answer two internal questions, **"what is P(Y ≤ y | x)?"**
-(cdf) and **"which y has P = α?"** (quantile), the user-facing verbs follow
-from them.
+(cdf: the patient's estimated **percentile**) and **"which y has
+P(Y ≤ y | x) = prob?"** (quantile), the user-facing verbs follow from them.
+Every method can answer both. Only some methods can also run a **test** and
+give a p-value (see "Four quantities" below).
 
 ### The verbs: *estimate* → *apply* → *interpret* (+ *cut-off*, *simulate*)
 
 | verb | R form | question | RCI example | regression-adjustment example |
 |------|--------|----------|-------------|-------------------------------|
 | **estimate** from normative data | constructor `rci()` / `crawford_reg()` / `adjscores()` | — | SEdiff, reliability, practice effect `k` | transformations, `lm` coefficients, `dep.range` |
-| **apply** to a new case (continuous) | `predict()` | how unusual is this score? (cdf) | standardized change score `Z` (or `t`) | adjusted score for a new patient |
-| **interpret** as a verdict (categorical) | `classify()` | is it abnormal? (cdf + threshold) | reliable decline / no change / reliable improvement | Equivalent Score class 0–4 |
-| **cut-off** for a covariate profile | `cutoff()` | which raw score is the boundary? (quantile) | critical change for a given baseline | norm table by age × education |
+| **apply** to a new case (continuous) | `predict()` | where does this score fall? (percentile, + statistic and p where the method has a test) | `Z` (or `t`), its percentile, one-tailed p | adjusted score and its percentile |
+| **interpret** as a verdict (categorical) | `classify()` | is it abnormal? (percentile cut at `breaks`) | reliable decline / no change / reliable improvement | Equivalent Score class 0–4 |
+| **cut-off** for a covariate profile | `cutoff()` | which raw score is the boundary? (quantile at the same `breaks`) | critical change for a given baseline | norm table by age × education |
 | **simulate** synthetic norms | `simulate(dgm)` | — | test–retest data with known reliability | `sim.norm.data()` with known coefficients |
 
 The first two are exactly the `fit()` / `predict()` split. R's idiomatic
@@ -69,43 +76,114 @@ expression of it is an **S3 "model object" + a `predict()` method**, the same as
 `lm()`, `glm()`, `prcomp()`. Adopt that and keep it consistent across the
 package.
 
-This covers aim 4 directly. **Inference** (Crawford tests) uses the cdf and
-**thresholds** (percentiles, cut-off tables) use the quantile, both from the
-same fitted object.
+This covers aim 4 directly. **Thresholds** (percentiles, cut-off tables) use
+the cdf and the quantile, which every method has. **Inference** (Crawford
+tests, RCI) adds a p-value on top, only for the methods that have a test. Both
+come from the same fitted object.
 
-### Why `classify()` is a separate verb
+### Four quantities: statistic, percentile, p-value, verdict
 
-`predict()` returns the **continuous statistic** — a `Z` for the Pearson/ICC
-methods, a `t` for the regression methods. That number is what you need
-for plotting, meta-analysis, or applying a non-standard cut-off, so `predict()`
-must always hand it back unmodified.
+Going from a patient's score to a clinical conclusion involves four different
+quantities. They are easy to conflate because for some methods two of them
+have the same value.
 
-`classify()` takes that number and turns it into a **categorical clinical
-verdict** by comparing it to a critical value (±1.96 for α = .05 two-sided;
-±*t*(df) for the regression methods). This is the same relationship as
-`predict(glm, type = "response")` (a probability) versus thresholding it to a
-0/1 label — or as the existing `ES()` turning a continuous adjusted score into an
-ES class.
+| quantity | question | exists for | decision it adds |
+|---|---|---|---|
+| **statistic** (`stat`, `df`) | how far from expected, in SE units? | methods with a sampling model (z, t) | none |
+| **percentile** (`percentile`) | what proportion of the reference population scores at or below this patient? | **every method** | none |
+| **p-value** (`p`) | could this score come from the control population? | methods with a test only | `alternative` |
+| **verdict** | which clinical category? | every method | `breaks` (`alpha`), labels, `higher_is_better` |
 
-Keeping it separate rather than adding a `type =` argument to `predict()` is a
-transparency/flexibility choice (priority 1): classification bundles in extra
-decisions that deserve their own explicit arguments —
+Which methods have which:
 
-- `alpha` — significance level;
-- one-sided vs two-sided threshold;
-- `higher_is_better` — does an *increase* mean the patient improved, or (for
-  error counts, reaction times, …) got *worse*? This flips which tail is
-  "decline".
+| method | percentile | p-value |
+|---|---|---|
+| empirical percentile norms | ecdf | none |
+| z-score norms (mean/SD treated as known) | `pnorm(z)` | none (sampling error ignored) |
+| Crawford & Howell 1998, C&G 2006 | `pt(t, df)` | t-test |
+| RCI family | `pnorm(z)` (or `pt()` for regression) | z-test of no change |
+| Equivalent Scores | a band, via tolerance limits | none |
+
+The percentile is a **descriptive estimate** of a population quantity. The
+p-value is the **result of a test** and needs a sampling model. They coincide
+for the Crawford methods: Crawford & Garthwaite showed that the one-tailed p of
+their t-test is also the point estimate of abnormality (the percentage of the
+population expected to score lower). That is a property of those methods, not
+of the package. Percentile norms and ES have a percentile but no p-value, and
+the package must not invent one.
+
+Consequences for the design:
+
+- **The percentile is the scale shared by all methods.** The statistic depends
+  on the method (z, t with different df, none for percentiles); the percentile
+  is always a proportion between 0 and 1. It is what `.ref_cdf` returns.
+- **`predict()` makes no decisions.** It returns `percentile` for every method,
+  and `stat`, `df` and `p` only for methods with a test. The `p` column is
+  always the **one-tailed lower** p (a fixed convention, like the percentile),
+  so it depends on no argument.
+- **`alternative` belongs where a p-value is reported**: the `*_test()`
+  wrappers (§3, Layer 4) turn the lower p into the requested one ("greater" =
+  `1 - p`, "two.sided" = `2 * min(p, 1 - p)`) with the internal helper
+  `p_alternative()`. Methods without a test have no `p` to convert.
+- **`classify()` cuts the percentile**, not the statistic and not the p-value
+  (next subsection).
+
+### Why `classify()` is a separate verb, and what it cuts
+
+`predict()` returns **continuous** values, which is what you need for plotting,
+meta-analysis, or a non-standard cut-off, so `predict()` must always hand them
+back unmodified.
+
+`classify()` turns the percentile into a **categorical clinical verdict** with
+`cut()`:
+
+```r
+classify(fit, newdata, breaks = c(0, .05, 1), labels = c("impaired", "normal"))
+```
+
+This is the same relationship as `predict(glm, type = "response")` (a
+probability) versus thresholding it to a 0/1 label, or as the existing `ES()`
+turning a continuous adjusted score into an ES class.
+
+Cutting the percentile rather than comparing the statistic with a critical
+value (±1.96, ±*t*(df)) gives the same verdict for z and t methods, but it is
+written **once**, on the parent class `cnp_normmodel`, and works unchanged for
+methods with no statistic (percentile norms). Each class only supplies default
+`breaks` and `labels`, built from `alpha` and `higher_is_better`:
+
+| model | default `breaks` (higher is better) | default labels |
+|---|---|---|
+| `cnp_crawford` | `c(0, alpha, 1)` | impaired / normal |
+| `cnp_rci` | `c(0, alpha/2, 1 - alpha/2, 1)` | reliable decline / no change / reliable improvement |
+| `cnp_percentile` | `c(0, .05, 1)` (or e.g. `c(0, .05, .10, 1)`) | impaired / normal (/ borderline) |
+| `cnp_adjscores` | ES boundaries, see §8.3 and Q8 | ES 0–4 |
+
+With `higher_is_better = FALSE` (error counts, reaction times, …) a one-sided
+default moves to the upper tail (`c(0, 1 - alpha, 1)`, normal / impaired) and a
+two-sided default keeps its breaks and swaps the labels.
+
+Keeping `classify()` separate rather than adding a `type =` argument to
+`predict()` is a transparency/flexibility choice (priority 1): classification
+bundles in decisions that deserve their own explicit arguments —
+
+- `alpha` (or explicit `breaks`) — where the boundaries are; several
+  boundaries (e.g. a borderline band) are no harder than one;
+- `labels` — the names of the categories;
+- `higher_is_better` — does an *increase* mean the patient improved, or got
+  *worse*? This picks the tail for one-sided defaults and the order of labels
+  for two-sided ones.
 
 `classify()` is **one generic across the whole package**, declared once
 (`classify <- function(object, ...) UseMethod("classify")`). It is **optional**:
-a user who only wants the statistic never calls it.
+a user who only wants the continuous values never calls it. The returned factor
+carries the percentile as attribute `"percentile"`.
 
 ### Why `cutoff()` is its own verb
 
 `cutoff()` is the inverse of `classify()`: instead of "is this score
 abnormal?", it asks "below which raw score is a person with these covariates
-abnormal?". Called on a covariate grid (`expand.grid(age = …, edu = …)`) it
+abnormal?". It takes the **same `breaks`** as `classify()` and returns the raw
+score at each break (via `.ref_quantile`), so the two verbs can never disagree. Called on a covariate grid (`expand.grid(age = …, edu = …)`) it
 produces a **norm table**, which is what clinicians actually use. It replaces
 the per-method `*_table()` loops (e.g. `CGcut.off.multi_table`) with a single
 generic.
@@ -142,23 +220,35 @@ cg_abnormality_ci(...)            -> numeric(2)          # C&G 2006 Study 2 (pha
 Each subclass implements only a small **internal contract**:
 
 ```
-.ref_cdf(object, newdata, y)          -> P(Y <= y | x)  (+ the statistic and df)
-.ref_quantile(object, newdata, p)     -> y such that P(Y <= y | x) = p
+.ref_cdf(object, newdata, y)          -> estimated percentile P(Y <= y | x)
+                                         (+ stat, df, p for methods with a test)
+.ref_quantile(object, newdata, prob)  -> y such that P(Y <= y | x) = prob
 ```
 
-plus its constructor and `print()`. The parent class `cnp_normmodel`
-implements `predict()`, `classify()` and `cutoff()` **once** on top of the
-contract. A subclass overrides one of them only when it genuinely has to
-(e.g. ES classes, three-way RCI verdicts).
+The quantile argument is called `prob`, not `p`, so it cannot be confused with
+a p-value. `.ref_cdf` returns an **estimate**: the percentile of the reference
+population, not a test result (see §2, "Four quantities").
+
+Each subclass also supplies its constructor, `print()`, and default `breaks` /
+`labels` for `classify()`. The parent class `cnp_normmodel` implements
+`predict()`, `classify()` and `cutoff()` **once** on top of the contract, plus
+the internal helper `p_alternative(p, alternative)` used by the `*_test()`
+wrappers. A subclass overrides a method only when it genuinely has to
+(possibly ES, see Q8); a three-way RCI verdict is just different default
+breaks, not an override.
 
 ```
 rci(xt0, xt1, reliability = c("pearson","icc","regression"),
               practice    = c("none","mean"))   -> c("cnp_rci","cnp_normmodel")
 crawford_reg(formula, data)                     -> c("cnp_crawford","cnp_normmodel")
 
-predict(object, newdata, y)        -> data.frame: expected, se, stat, df, p, ...
-classify(object, newdata, y, ...)  -> factor verdict (statistic as attribute)
-cutoff(object, newdata, alpha)     -> data.frame: newdata + critical score
+predict(object, newdata, y)        -> data.frame: percentile (always)
+                                      + expected, se, stat, df, p (where the method has them)
+classify(object, newdata, y, alpha = 0.05, higher_is_better = TRUE,
+         breaks = NULL, labels = NULL)
+                                   -> factor verdict (percentile as attribute)
+cutoff(object, newdata, alpha = 0.05, higher_is_better = TRUE,
+       breaks = NULL)              -> data.frame: newdata + raw score at each break
 print(object) / summary(object) / plot(object)
 ```
 
@@ -188,24 +278,35 @@ for everyone else.
 no computation of its own and only chains the verbs:
 
 ```r
-crawford_test <- function(formula, controls, patients,
-                          alternative = "less", alpha = 0.05) {
+crawford_test <- function(formula, controls, patients, alpha = 0.05,
+                          higher_is_better = TRUE,
+                          alternative = if (higher_is_better) "less" else "greater") {
   fit <- crawford_reg(formula, data = controls)                     # estimate
   res <- predict(fit, newdata = patients)                           # apply
-  res$verdict <- classify(fit, newdata = patients,                  # interpret
-                          alpha = alpha, alternative = alternative)
+  res$p <- p_alternative(res$p, alternative)                        # test
+  res$verdict <- classify(fit, newdata = patients, alpha = alpha,   # interpret
+                          higher_is_better = higher_is_better)
   structure(res, model = fit, class = c("cnp_result", class(res)))
 }
 ```
+
+`higher_is_better` sets the direction of the verdict, and by default also the
+direction of the test, so the two agree; `alternative` can still be set
+explicitly (e.g. `"two.sided"`). A wrapper for a method without a test (e.g.
+percentile norms) has no `alternative` and reports no `p`.
 
 A typical user writes:
 
 ```r
 crawford_test(score ~ age + edu, controls = norms,
               patients = data.frame(age = 72, edu = 8, score = 11))
-#>   expected   se      t  df      p  verdict
-#> 1    16.40 2.31  -2.34  37  0.012  impaired
+#>   expected   se      t  df  percentile      p  verdict
+#> 1    16.40 2.31  -2.34  37       0.012  0.012  impaired
 ```
+
+For the Crawford methods `percentile` and the one-tailed `p` are equal (§2);
+both are shown because they answer different questions, and the docs should
+say so once, with the reference.
 
 The RCI equivalent:
 `rci_test(xt0, xt1, baseline = 12, followup = 8, reliability = "pearson")`.
@@ -219,7 +320,8 @@ The RCI equivalent:
    side (`score`) names the column, so there is no separate `y` argument to
    get wrong. Several patients means several rows, with no loop.
 3. **The result is a table with the fitted model attached.** One row per
-   patient (`expected`, `se`, statistic, `df`, `p`, `verdict`), with the fitted
+   patient (`expected`, `se`, statistic, `df`, `percentile`, `p`, `verdict`;
+   columns a method does not have are absent), with the fitted
    object stored as attribute `"model"`, so nothing is lost:
    `cutoff(attr(res, "model"), grid)` builds the norm table from the same fit.
 4. **`print()` adapts to the number of patients** (`print.cnp_result`). For
@@ -273,10 +375,17 @@ The result is three entry levels for three kinds of user:
   removes the `controls_data` / `poly_list` / "polynomials last" constraints of
   the old Crawford scripts, as well as `eval(parse())` in `regr_methods.R`.
 - **One return shape**: `predict()` always returns a data.frame, one row per
-  row of `newdata`, with fixed core columns (`expected`, `se`, `stat`, `df`,
-  `p`) plus method-specific extras.
-- **Direction is explicit**: `alternative = c("less", "greater", "two.sided")`
-  and/or `higher_is_better`, with the same meaning across all methods.
+  row of `newdata`, with **one required column, `percentile`** (estimated
+  proportion of the reference population at or below the score, 0–1).
+  Optional columns, present only where the method has them: `expected`, `se`,
+  `stat`, `df`, `p` (one-tailed lower). Plus method-specific extras.
+- **Never a fake p-value**: a method without a test returns no `p` column; no
+  code derives a p-value from a descriptive percentile.
+- **Direction is explicit, with two names for two decisions**:
+  `alternative = c("less", "greater", "two.sided")` for p-values (only in
+  `*_test()` wrappers, only for methods with a test), and `higher_is_better`
+  for verdicts (`classify()`, `cutoff()`). Same meaning across all methods.
+  The wrappers default `alternative` from `higher_is_better`.
 - **Naming**: new code uses `snake_case`. Legacy `dot.case` and `_v1/_v2`
   names stay as thin deprecated wrappers (checked by the golden master), so
   slides, papers and scripts keep working.
@@ -313,9 +422,9 @@ The result is three entry levels for three kinds of user:
   method; cheap to add methods (core function + constructor + two small
   methods); Layer 1 stays transparent and testable against papers.
 - Cons: more design work up front. Defining the parent contract carefully is
-  the main risk: non-parametric methods (ES, percentiles) fit the cdf/quantile
-  idea less neatly and may need overrides. S3 enforces no structure, so
-  validators and tests have to.
+  the main risk. Using the percentile (not the statistic or the p-value) as the
+  shared scale makes percentile norms fit naturally; ES may still need an
+  override (Q8). S3 enforces no structure, so validators and tests have to.
 
 **C. B with one universal constructor** (`normmodel(method = "crawford", …)`)
 - Pros: a single entry point.
@@ -377,10 +486,17 @@ mapping old names onto `rci()` calls.
 - `crawford_reg(score ~ 1, data)` is exactly **Crawford & Howell (1998)**
   (t = (x − x̄)/(s·√(1+1/n)), df = n − 1), so the single-case t-test comes for
   free.
+- `predict.cnp_crawford()` returns `expected, se, stat, df, percentile, p`.
+  Here `percentile = pt(stat, df)` is the point estimate of abnormality and
+  equals the one-tailed lower `p` (§2). First test: controls
+  `c(10, 12, 14, 16, 18)`, patient score 8 → `stat = -sqrt(3)`, `df = 4`,
+  `percentile = p = pt(-sqrt(3), 4)`.
 - `cutoff()` + `expand.grid()` replaces both `*_table` functions.
-- **Phase 2**: point estimate of abnormality + noncentral-t CI (C&G 2006
-  Study 2) as a separate core function, validated against the paper's worked
-  example (p. 268: 2.8 %, CI 0.29–9.18).
+- **Phase 2**: noncentral-t CI on the abnormality estimate (C&G 2006 Study 2)
+  as a separate core function, validated against the paper's worked example
+  (p. 268: 2.8 %, CI 0.29–9.18). The point estimate is already the
+  `percentile` column; the CI adds columns such as `percentile_lwr` /
+  `percentile_upr`.
 
 **Problems found in the current scripts (fix, do not port):**
 
@@ -471,7 +587,12 @@ clip_range(scores, raw, range)                              -> numeric
   - `predict.cnp_adjscores(object, newdata)` → adjusted scores for new rows
     (currently impossible: you have to re-run on the whole sample);
   - `classify.cnp_adjscores(object, newdata)` → ES class, via the tolerance
-    limits;
+    limits. Hypothesis to check at roadmap step 5: the tolerance limits are a
+    confidence statement on a percentile (ES 0 = "with 95 % confidence, below
+    the 5th percentile"), so ES may be the default `classify()` applied to a
+    CI bound of the percentile rather than to its point estimate (e.g.
+    `classify(fit, newdata, on = "upper")`). If so, no override is needed
+    (Q8);
   - `cutoff.cnp_adjscores(object, newdata)` → raw-score ES boundaries per
     profile (norm table).
 
@@ -520,6 +641,14 @@ empirical cdf (overall or within strata, or via quantile regression later), and
 `cutoff()` gives the 5th percentile (or any other) per profile. This is the
 non-parametric counterpart of §8.2 and the main test of whether the
 cdf/quantile contract is general enough.
+
+`predict()` returns only `percentile` (plus `expected` = the conditional
+median, if useful): there is no statistic and **no p-value**, because no test
+is involved. `classify()` with `breaks = c(0, .05, 1)` means "below the 5th
+percentile", which is how clinicians use these norms. A one-call wrapper, if
+any, reports the percentile and the verdict only. The percentile is still an
+estimate, so a beta/binomial CI (`percentile_lwr` / `percentile_upr`) is a
+natural later addition, parallel to Crawford's phase 2.
 
 ### 8.5 DGMs
 
@@ -571,19 +700,27 @@ Defer this until someone asks for it — indirection costs transparency.
 
 ## 12. Open questions
 
-1. `classify()` output — factor with ordered levels? include the numeric
-   statistic and a p-value as attributes?
-2. `predict()` return — current proposal: always a data.frame with fixed core
-   columns (§5). Confirm.
-3. Directionality: ES code has `lower_tail`; RCI and Crawford need the same
-   switch. Settle on one name (`alternative` vs `higher_is_better`) package-wide.
-4. One-sided vs two-sided thresholds; default alpha (1.645 vs 1.96).
+1. `classify()` output — *provisional answer:* an ordered factor, with the
+   percentile as attribute `"percentile"` (§2). Still open: also attach the
+   statistic and `p` where they exist?
+2. `predict()` return — *provisional answer:* a data.frame with one required
+   column `percentile` and optional `expected`, `se`, `stat`, `df`, `p` (§5).
+3. Directionality — *provisional answer:* two names for two decisions:
+   `alternative` for p-values (wrappers only), `higher_is_better` for verdicts
+   (§5). Still open: the ES code's `lower_tail` must be mapped onto these when
+   ES moves to the contract.
+4. One-sided vs two-sided thresholds — *provisional answer:* no longer a
+   global choice; it is each class's default `breaks` (one-sided for Crawford
+   and percentiles, two-sided for RCI; §2). Default `alpha = 0.05`.
 5. Keep `change_func(method = "mRCI")` as a thin back-compat shim?
 6. Constructor and class names: `crawford_reg()` / `cg2006()` /
    `single_case()`.
 7. Name of the inverse verb: `cutoff()` vs `threshold()`.
 8. Does ES fit the cdf/quantile contract, or does it override `classify()`
-   and `cutoff()`?
+   and `cutoff()`? Narrower now: ES classes are cut points on a percentile-like
+   scale, but they come from tolerance limits, not plain quantiles. Test the
+   hypothesis in §8.3 (classify on a CI bound of the percentile) before
+   deciding.
 9. One-call wrappers (§3, Layer 4): `*_test()` naming (`crawford_test`,
    `rci_test`, …)? Should `cnp_result` inherit from `data.frame` (easy to
    export) and also offer an `htest`-like print for a single patient?
@@ -595,6 +732,13 @@ Defer this until someone asks for it — indirection costs transparency.
 12. Post-selection inference: when `crawford_reg()` gets a model chosen by
     `reg_select()`, its SE ignores the selection uncertainty. Document this,
     or check its size with DGM simulations?
+13. Percentile scale and name: 0–1 (like `quantile()`, and directly
+    comparable with `alpha`) or 0–100 (what clinicians read)? A 0–1 column
+    named `percentile` may surprise; alternatives: `prop_below`, or keep
+    0–1 internally and show 0–100 in `print()`.
+14. For every current test method the `p` column equals `percentile`. Keep
+    both (different meaning, and future tests may differ) or drop `p` from
+    `predict()` and compute it only in the wrappers?
 
 ## 13. References for S3 design
 

@@ -1,6 +1,6 @@
 # Change-detection methods (Reliable Change Index family).
 #
-# SCAFFOLD / DRAFT -- see dev/DESIGN-change-methods.md.
+# SCAFFOLD / DRAFT -- see dev/DESIGN.md.
 # Nothing here is exported yet (@keywords internal). This file sketches the
 # target structure: a pure computational core (section 1) plus a thin S3
 # object layer (section 2) implementing the "estimate from norms -> apply to

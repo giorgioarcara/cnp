@@ -57,7 +57,7 @@ score…), the distribution their score *should* come from:
 
 Once a model can answer two internal questions, **"what is P(Y ≤ y | x)?"**
 (cdf: the patient's estimated **percentile**) and **"which y has
-P(Y ≤ y | x) = prob?"** (quantile), the user-facing verbs follow from them.
+P(Y ≤ y | x) = probs?"** (quantile), the user-facing verbs follow from them.
 Every method can answer both. Only some methods can also run a **test** and
 give a p-value (see "Four quantities" below).
 
@@ -211,6 +211,7 @@ sediff_pearson(xt0, xt1)          -> numeric(1)
 sediff_icc(xt0, xt1)              -> numeric(1)      # psych in Suggests
 practice_mean(xt0, xt1)           -> numeric(1)
 rci_z(xt0_test, xt1_test, sediff, practice = 0) -> numeric
+crawfordhowell_se(sd, n)          -> numeric(1)      # Crawford & Howell 1998
 cg_prediction(model, newdata)     -> list(fit, se, df)  # Crawford & Garthwaite 2006
 cg_abnormality_ci(...)            -> numeric(2)          # C&G 2006 Study 2 (phase 2)
 ```
@@ -222,11 +223,11 @@ Each subclass implements only a small **internal contract**:
 ```
 .ref_cdf(object, newdata, y)          -> estimated percentile P(Y <= y | x)
                                          (+ stat, df, p for methods with a test)
-.ref_quantile(object, newdata, prob)  -> y such that P(Y <= y | x) = prob
+.ref_quantile(object, newdata, probs) -> y such that P(Y <= y | x) = probs
 ```
 
-The quantile argument is called `prob`, not `p`, so it cannot be confused with
-a p-value. `.ref_cdf` returns an **estimate**: the percentile of the reference
+The quantile argument is called `probs`, as in `stats::quantile()`, and never
+`p`, so it cannot be confused with a p-value. `.ref_cdf` returns an **estimate**: the percentile of the reference
 population, not a test result (see §2, "Four quantities").
 
 Each subclass also supplies its constructor, `print()`, and default `breaks` /
@@ -353,7 +354,11 @@ The result is three entry levels for three kinds of user:
 - A class is just a `class` attribute on a list:
   `structure(list(...), class = c("cnp_rci", "cnp_normmodel"))`.
 - Constructor / validator / helper split (Wickham, *Advanced R* ch. 13):
-  - `new_rci()` — internal, fast, just stamps the class.
+  - `new_rci()` — internal, fast, just stamps the class. A constructor may
+    fill a stored quantity through a helper used as a default argument, e.g.
+    `new_crawfordhowell_sc(mean, sd, n, se = crawfordhowell_se(sd, n))`, so a
+    directly built object cannot have an SE inconsistent with its `sd` and `n`
+    (see §5, "SEs are computed in helpers").
   - `validate_rci()` — optional, checks invariants.
   - `rci()` — user-facing, does `match.arg()`, calls core fns, then `new_rci()`.
 - `predict`, `print`, `summary`, `plot`, `simulate` are **existing generics**;
@@ -386,6 +391,18 @@ The result is three entry levels for three kinds of user:
   `*_test()` wrappers, only for methods with a test), and `higher_is_better`
   for verdicts (`classify()`, `cutoff()`). Same meaning across all methods.
   The wrappers default `alternative` from `higher_is_better`.
+- **SEs (and similar fitted quantities) are computed in helpers**: when a
+  quantity, typically a standard error, is needed by more than one method of a
+  class (`.ref_cdf`, `.ref_quantile`, `predict`, …), it gets **one** Layer-1
+  helper named after the method (e.g. `crawfordhowell_se(sd, n)`), is computed
+  **once** and stored in the fitted object by the constructor, and methods read
+  it from the object (`object$se`) instead of re-deriving it. One place to fix,
+  one place to test against the paper's formula, and methods that cannot
+  disagree.
+  - When the SE depends on the patient (Crawford & Garthwaite regression, RCI
+    regression), it cannot be stored: it is computed per case, but still by a
+    single helper (e.g. `cg_prediction()`).
+  - A quantity used by only one method stays inline.
 - **Naming**: new code uses `snake_case`. Legacy `dot.case` and `_v1/_v2`
   names stay as thin deprecated wrappers (checked by the golden master), so
   slides, papers and scripts keep working.

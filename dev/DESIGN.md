@@ -110,9 +110,10 @@ produces a **norm table**, which is what clinicians actually use. It replaces
 the per-method `*_table()` loops (e.g. `CGcut.off.multi_table`) with a single
 generic.
 
-## 3. Three layers
+## 3. Four layers
 
 ```
+Layer 4  One-call wrappers     crawford_test(), rci_test(), … = estimate + apply + interpret
 Layer 3  DGMs + evaluation     dgm_*() → simulate() → fit methods → compare to truth
 Layer 2  S3 objects            cnp_normmodel (parent) ← cnp_crawford, cnp_rci,
                                cnp_adjscores, cnp_percentile, …
@@ -174,6 +175,77 @@ true parameters as an attribute. They wrap the existing `sim.norm.data()` /
 - method comparison (e.g. A2024 vs C1987 under known truth);
 - the teaching companion package (see `PROJECT-PLAN-teaching-tools.md`).
 
+### Layer 4 — one-call wrappers (convenience)
+
+Estimate → apply → interpret is the right internal structure, but for most
+users it is **a single question**: "is this patient's score abnormal?". They
+should be able to answer it in **one call**. Base R has the same split:
+`t.test()` answers a question in one call, while `lm()` + `predict()` gives a
+reusable model. `cnp` offers both: the verbs for power users, a thin wrapper
+for everyone else.
+
+**The pattern.** One wrapper per method family, named `*_test()`, that does
+no computation of its own and only chains the verbs:
+
+```r
+crawford_test <- function(formula, controls, patients,
+                          alternative = "less", alpha = 0.05) {
+  fit <- crawford_reg(formula, data = controls)                     # estimate
+  res <- predict(fit, newdata = patients)                           # apply
+  res$verdict <- classify(fit, newdata = patients,                  # interpret
+                          alpha = alpha, alternative = alternative)
+  structure(res, model = fit, class = c("cnp_result", class(res)))
+}
+```
+
+A typical user writes:
+
+```r
+crawford_test(score ~ age + edu, controls = norms,
+              patients = data.frame(age = 72, edu = 8, score = 11))
+#>   expected   se      t  df      p  verdict
+#> 1    16.40 2.31  -2.34  37  0.012  impaired
+```
+
+The RCI equivalent:
+`rci_test(xt0, xt1, baseline = 12, followup = 8, reliability = "pearson")`.
+
+**Design choices that make it work:**
+
+1. **No formulas in the wrapper.** Because it only chains the verbs, the maths
+   lives in one place (Layer 1). A bug fix in a core function reaches both
+   routes, and the two can never disagree.
+2. **The patient's score is read from `patients`.** The formula's left-hand
+   side (`score`) names the column, so there is no separate `y` argument to
+   get wrong. Several patients means several rows, with no loop.
+3. **The result is a table with the fitted model attached.** One row per
+   patient (`expected`, `se`, statistic, `df`, `p`, `verdict`), with the fitted
+   object stored as attribute `"model"`, so nothing is lost:
+   `cutoff(attr(res, "model"), grid)` builds the norm table from the same fit.
+4. **`print()` adapts to the number of patients** (`print.cnp_result`). For
+   one patient it prints a readable report, like `t.test()` does. For many it
+   prints the table.
+
+**Trade-offs:**
+
+- **Pro:** the simplest possible entry point, which suits clinicians and
+  teaching. Help pages can open with the wrapper and point to the verbs.
+- **Con:** each call refits the model on the controls. With small normative
+  samples that costs nothing. When the same norms are reused (building
+  tables, many patients over time), fit once with the constructor and reuse
+  the object. The docs should say so.
+- **Con:** each method family needs its own wrapper, because constructor
+  arguments differ (covariates vs baseline/follow-up). That is a handful of
+  short functions, which is acceptable.
+
+The result is three entry levels for three kinds of user:
+
+| level | for | example |
+|---|---|---|
+| `*_test()` | one-off clinical / teaching use | `crawford_test(score ~ age + edu, norms, pt)` |
+| verbs | reuse, norm tables, many patients | `fit <- crawford_reg(...); cutoff(fit, grid)` |
+| core functions | checking the formulas, reuse in other code | `cg_prediction(model, newdata)` |
+
 ## 4. S3 mechanics (brief, for reference)
 
 - A class is just a `class` attribute on a list:
@@ -218,7 +290,8 @@ true parameters as an attribute. They wrap the existing `sim.norm.data()` /
 | `normmodel.R` | parent class `cnp_normmodel`, generics `classify()`, `cutoff()`, shared methods |
 | `crawford.R` | single-case inference (C&G 2006, Crawford & Howell 1998) |
 | `rci.R` | change detection (RCI family) |
-| `adjscores.R` | regression adjustment (refactor of `regr_methods.R`) |
+| `reg_select.R` | regression model selection: transformation search + term pruning (from `regr_methods.R`) |
+| `adjscores.R` | score adjustment + presets for the A2024 / C1987 methods (from `regr_methods.R`) |
 | `equivalent_scores.R` | ES, tolerance limits |
 | `percentiles.R` | percentile norms |
 | `dgm.R` | DGM objects + `simulate()` methods (wrapping `simulation.R`) |
@@ -322,20 +395,123 @@ mapping old names onto `rci()` calls.
    [100 %, 100 %] for a clear deficit. The noncentrality parameter is not
    rescaled (should be Φ(λ·δ), not Φ(λ)).
 
-### 8.3 Regression adjustment + Equivalent Scores (back-port, later)
+### 8.3 Regression model selection, score adjustment, Equivalent Scores (refactor)
 
-`adjscores_*()` currently returns a bare list and has **no `predict()`** — you
-can fit a norm model but cannot apply it to a fresh patient without re-running on
-the whole sample. The same object pattern fixes it:
+#### The problem: each `adjscores_*()` bundles separate steps
 
-- `adjscores(df, dep, age, edu, sex, method = "A2024", select = "aic")`
-  → `c("cnp_adjscores", "cnp_normmodel")`; the `_v1/_v2/_v3` / `_C1987_v1/v2`
-  suffixes become `method` + `select` arguments.
-- `predict.cnp_adjscores(object, newdata)` → adjusted scores for new rows.
-- `classify.cnp_adjscores(object, newdata)` → ES class, via `es_cutoffs(object)`.
-- `cutoff.cnp_adjscores(object, newdata)` → raw-score ES boundaries per profile.
+Each of the five `adjscores_*()` functions in `regr_methods.R` is really a
+**pipeline of independent steps**, hard-wired together and copy-pasted five
+times:
 
-Do this behind `dev/golden-master/compare_adjscores.R`.
+1. **Model selection**
+   - (a) *transformation search*: which transformation of age and education
+     (from `identity`, `quadr`, `log10`, `logm100`, `log`, `log10m100`, `inv`,
+     `sqrt`, `cube`);
+   - (b) *term pruning*: which terms stay in the model.
+2. **Fitting** the final `lm`.
+3. **Score adjustment**: `adj = y − Σ b_j·(f_j(x_j) − mean f_j(x_j)) − b_sex·(sex − 0.5)`.
+4. **Range clipping** of adjusted scores to `dep.range` (floor/ceiling).
+5. (Downstream, in `equivalent_scores.R`) **ES classification** of the
+   adjusted scores via tolerance limits.
+
+The five variants differ **only** in the choices made at steps 1 and 4:
+
+| variant | 1a transformation search | 1b term pruning | 4 clipping |
+|---|---|---|---|
+| `A2024_v1` | joint grid over age × edu, min AIC of the full model | none | yes |
+| `A2024_v2` | joint grid, min AIC after `step()` on each candidate | `step()` (AIC) | yes |
+| `A2024_v3` | as v2 | `step()` + iterative Bonferroni drop (α = .05 / n. terms, Type III F) | yes |
+| `C1987_v1` | each predictor separately, max univariate R² | Bonferroni drop **all at once** (α = .05/3) | **no** |
+| `C1987_v2` | each predictor separately, max univariate R² | Bonferroni drop **iteratively** (α = .05/3) | **no** |
+
+Steps 1 and 3 are also **optional and independent of each other**:
+
+- **Model selection is optional.** A user who already knows the model (from a
+  published norm, from theory, or from their own analysis) should be able to
+  give it directly and skip the search.
+- **Score adjustment is used only by some methodologies.** The Equivalent
+  Scores pipeline (Capitani 1987, Arcara 2024) needs adjusted scores.
+  Crawford & Garthwaite (§8.2) does **not**: it compares the observed score
+  directly with the regression prediction and its SE. The same selected model
+  can therefore feed either route.
+
+#### The refactor: separate steps, then compose them
+
+```
+                        ┌──> adjscores(model, data, range)  ──> ES / classify / cutoff     (ES route)
+reg_select(...) ──> lm ─┤
+   (optional)           └──> crawford_reg(model)            ──> t-test / classify / cutoff (inference route)
+user-specified lm ──────┘
+```
+
+**Layer 1 — core steps (pure functions, each testable alone):**
+
+```
+select_transf(data, dep, predictors, candidates,
+              strategy = c("joint_aic", "marginal_r2"))     -> named transformations
+prune_terms(model, strategy = c("none", "step_aic",
+            "bonferroni_once", "bonferroni_iter"), alpha)   -> lm
+adjust_scores(model, data, centers)                         -> numeric (adjusted scores)
+clip_range(scores, raw, range)                              -> numeric
+```
+
+**Layer 2 — objects:**
+
+- `reg_select(dep ~ age + edu + sex, data, transf = "joint_aic",
+  prune = "step_aic")` → a plain `lm` with the formula written as
+  `y ~ log10m100(age) + quadr(edu) + sex`, using the shared functions in
+  `transformations.R`. The selection path (candidate AICs/R², dropped terms)
+  is attached as an attribute for transparency and teaching. Returning a real
+  `lm` means it works with everything else: `summary()`, `crawford_reg()`,
+  `adjscores()`.
+- `adjscores(model, data, range = c(0, 30))` →
+  `c("cnp_adjscores", "cnp_normmodel")`. Accepts **any** `lm`, whether
+  selected or user-specified. It stores the coefficients and the control-sample
+  centers (mean f(x), sex midpoint) so it can be applied to new patients:
+  - `predict.cnp_adjscores(object, newdata)` → adjusted scores for new rows
+    (currently impossible: you have to re-run on the whole sample);
+  - `classify.cnp_adjscores(object, newdata)` → ES class, via the tolerance
+    limits;
+  - `cutoff.cnp_adjscores(object, newdata)` → raw-score ES boundaries per
+    profile (norm table).
+
+**Named methods become presets**, just like the RCI grid (§8.1). A literature
+method is a named combination of step choices:
+
+| preset | `transf` | `prune` | `clip` |
+|---|---|---|---|
+| `"A2024_v1"` | `"joint_aic"` | `"none"` | `TRUE` |
+| `"A2024_v2"` | `"joint_aic"` | `"step_aic"` | `TRUE` |
+| `"A2024_v3"` | `"joint_aic"` | `"step_aic"` + `"bonferroni_iter"` | `TRUE` |
+| `"C1987_v1"` | `"marginal_r2"` | `"bonferroni_once"` | `FALSE` |
+| `"C1987_v2"` | `"marginal_r2"` | `"bonferroni_iter"` | `FALSE` |
+
+The one-call wrapper (Layer 4) for this route is
+`es_test(dep ~ age + edu + sex, controls, patients, method = "A2024_v2")`,
+which runs reg_select → adjscores → classify. The legacy
+`adjscores_A2024_v1()` … `adjscores_C1987_v2()` names stay as thin deprecated
+wrappers around the presets, returning the old list shape.
+
+**Benefits:**
+
+- Removes five copies of the same code (and their local copies of the
+  transformation functions; see CLAUDE.md). A fix to one step reaches every
+  method.
+- Removes `eval(parse(text = ...))`: formulas are built with `reformulate()`
+  or `bquote()`.
+- New combinations come for free, e.g. joint-AIC search + one-shot Bonferroni
+  pruning, so methods can be compared step by step in DGM simulations (§8.5).
+  This is the kind of question the Arcara (2024) paper asks.
+- Selection becomes reusable outside ES: `crawford_reg(reg_select(...))`.
+
+**Safeguards:**
+
+- Do it behind `dev/golden-master/compare_adjscores.R`: each preset must
+  reproduce its legacy function exactly. The same RNG seed is needed because
+  AIC/R² ties are broken with `sample()`.
+- The sex-encoding convention (first level → 1, adjustment uses `sex − 0.5`)
+  is load-bearing (see CLAUDE.md). `adjust_scores()` must keep it, and
+  `reg_select()` must record the encoding it used.
 
 ### 8.4 Percentile norms
 
@@ -382,13 +558,16 @@ Defer this until someone asks for it — indirection costs transparency.
 0. `normmodel.R`: parent class, generics, the `.ref_cdf` / `.ref_quantile`
    contract.
 1. Crawford (`crawford.R`) + tests against Eq. 6, `CGcut.off.bv`, published
-   examples.
-2. RCI on the contract (finish the `rci.R` scaffold; regression → Crawford).
+   examples; `crawford_test()` wrapper + `print.cnp_result()`.
+2. RCI on the contract (finish the `rci.R` scaffold; regression → Crawford);
+   `rci_test()` wrapper.
 3. Percentile norms + `cutoff()` tables.
 4. `dgm.R`: DGM objects + `simulate()`; simulation-based tests
    (false-positive rate, coverage).
-5. `adjscores()` + ES refactor behind the golden master (deprecated wrappers
-   for `_v1/_v2/_v3`).
+5. Split `regr_methods.R` into `reg_select()` (selection) + `adjscores()`
+   (adjustment) + ES on the contract, behind the golden master; presets for
+   the five legacy methods; deprecated wrappers for `adjscores_*_v*`;
+   `es_test()` wrapper.
 
 ## 12. Open questions
 
@@ -405,6 +584,17 @@ Defer this until someone asks for it — indirection costs transparency.
 7. Name of the inverse verb: `cutoff()` vs `threshold()`.
 8. Does ES fit the cdf/quantile contract, or does it override `classify()`
    and `cutoff()`?
+9. One-call wrappers (§3, Layer 4): `*_test()` naming (`crawford_test`,
+   `rci_test`, …)? Should `cnp_result` inherit from `data.frame` (easy to
+   export) and also offer an `htest`-like print for a single patient?
+10. Regression refactor (§8.3): names (`reg_select()` / `select_regmodel()`;
+    `es_test()`).
+11. `dep.range` is documented for the C1987 variants but **never applied**
+    (only A2024 clips). Is that intended (Capitani's original method), or a
+    bug to fix? Decide before the golden-master baseline is moved.
+12. Post-selection inference: when `crawford_reg()` gets a model chosen by
+    `reg_select()`, its SE ignores the selection uncertainty. Document this,
+    or check its size with DGM simulations?
 
 ## 13. References for S3 design
 

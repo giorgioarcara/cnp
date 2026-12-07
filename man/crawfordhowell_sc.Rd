@@ -48,8 +48,10 @@ fit
 # Two patients, scoring 2 and 8
 predict(fit, y = c(2, 8))
 
-# Verdicts (classify() is not exported yet)
+# Verdicts, and the raw-score cut-off they correspond to
+# (classify() and cutoff() are not exported yet)
 cnp:::classify(fit, y = c(2, 8))
+cnp:::cutoff(fit)
 }
 \references{
 Crawford, J. R., & Howell, D. C. (1998). Comparing an

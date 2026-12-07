@@ -24,15 +24,17 @@ models without covariates.}
 \item{y}{Numeric: the case's (patients') observed score(s).}
 
 \item{alpha}{Numeric(1) between 0 and 1: the proportion of the reference
-population classified as abnormal by the default breaks.}
+population classified as abnormal by the default breaks. Not with
+\code{breaks}.}
 
 \item{higher_is_better}{Logical. \code{TRUE} (default) if higher scores are
 better, so the abnormal tail is the lower one. Set \code{FALSE} for scores where
 higher means worse (e.g. error counts, reaction times): the default breaks
-then move to the upper tail.}
+then move to the upper tail. Not with \code{breaks}.}
 
 \item{breaks}{Optional numeric vector of cut points on the percentile scale,
-from 0 to 1 (e.g. \code{c(0, .05, .10, 1)}). Overrides the class default.}
+increasing from 0 to 1 (e.g. \code{c(0, .05, .10, 1)}). Replaces the class
+default; then don't give \code{alpha} or \code{higher_is_better}.}
 
 \item{labels}{Character vector of category names, one fewer than \code{breaks}.
 Required when \code{breaks} is given; otherwise overrides the default labels.}
@@ -51,14 +53,23 @@ same way for parametric models (Crawford, RCI) and empirical percentile
 norms.
 }
 \details{
-If \code{breaks} is \code{NULL}, the model class supplies default breaks and labels
-built from \code{alpha} and \code{higher_is_better} (for
-\code{\link[=crawfordhowell_sc]{crawfordhowell_sc()}}: \code{c(0, alpha, 1)}, "impaired" / "normal"). If you
-give \code{breaks}, you must also give \code{labels}.
+There are two ways to set the threshold, and you can use only one:
+\itemize{
+\item the shortcut, \code{alpha} and \code{higher_is_better}: the model class turns them
+into its default breaks and labels (for \code{\link[=crawfordhowell_sc]{crawfordhowell_sc()}}:
+\code{c(0, alpha, 1)}, "impaired" / "normal");
+\item explicit \code{breaks} on the percentile scale, with \code{labels}.
+}
+
+Giving \code{breaks} together with \code{alpha} or \code{higher_is_better} is an error,
+because the threshold would be ambiguous. The breaks are always
+percentiles, never p-values; \code{alpha} is what links them to a test.
 
 For the Crawford methods, classifying at \code{alpha} gives the same verdict as
 the one-tailed test at \code{alpha}, because the one-tailed p equals the
-percentile.
+percentile. A score is classified as abnormal exactly when it is on the
+abnormal side of \link[=cutoff.cnp_normmodel]{cutoff()} (a score equal to the
+cut-off counts as abnormal): the two verbs share the same breaks.
 }
 \examples{
 fit <- crawfordhowell_sc(c(10, 12, 14, 16, 18))
@@ -80,5 +91,6 @@ cnp:::classify(fit, y = c(2, 8, 14),
                labels = c("impaired", "borderline", "normal"))
 }
 \seealso{
+\code{\link[=cutoff.cnp_normmodel]{cutoff.cnp_normmodel()}} for the raw scores at the same breaks;
 \code{\link[=crawfordhowell_sc]{crawfordhowell_sc()}}, \code{\link[=predict.cnp_crawfordhowell_sc]{predict.cnp_crawfordhowell_sc()}}
 }

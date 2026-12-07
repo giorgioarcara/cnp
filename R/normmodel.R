@@ -2,8 +2,9 @@
 #
 # See dev/DESIGN.md §2-§3. Every fitted normative model (cnp_crawfordhowell_sc,
 # cnp_rci, ...) inherits from `cnp_normmodel`. A class implements the internal
-# contract (`.ref_cdf()` and its default classification, `.classify_defaults()`);
-# the verbs written here on the parent class then work for it unchanged.
+# contract (`.ref_cdf()`, `.ref_quantile()` and its default breaks,
+# `.default_breaks()`); the verbs written here on the parent class
+# (`classify()`, `cutoff()`) then work for it unchanged.
 
 ## =====================================================================
 ## 1. Internal contract
@@ -74,19 +75,55 @@
   UseMethod(".ref_quantile")
 }
 
-# Default classification for a model class: list(breaks, labels, right), used
-# by classify.cnp_normmodel() when the user gives no `breaks`. Each class
-# supplies a method; the default method asks the user for explicit breaks.
+# Default breaks of a model class: list(breaks, labels, right) on the
+# percentile scale, built from `alpha` and `higher_is_better`. Each class
+# supplies one method; both verbs read it through .resolve_breaks(), so a class
+# states its defaults once. The default method asks the user for `breaks`.
 #' @noRd
-.classify_defaults <- function(object, alpha, higher_is_better, ...) {
-  UseMethod(".classify_defaults")
+.default_breaks <- function(object, alpha, higher_is_better, ...) {
+  UseMethod(".default_breaks")
 }
 
 #' @export
 #' @noRd
-.classify_defaults.default <- function(object, alpha, higher_is_better, ...) {
-  stop("No default classification for an object of class '",
-       class(object)[1], "': give `breaks` and `labels`.", call. = FALSE)
+.default_breaks.default <- function(object, alpha, higher_is_better, ...) {
+  stop("No default breaks for an object of class '", class(object)[1],
+       "': give `breaks` (and, for classify(), `labels`).", call. = FALSE)
+}
+
+# Turn what the user typed into the breaks both verbs use (dev/DESIGN.md §2,
+# "Thresholds"). Either the shortcut (`alpha`, `higher_is_better`), which the
+# class turns into its default breaks, or explicit `breaks` on the percentile
+# scale; not both. `shortcut_given` must be computed by the calling verb with
+# missing(), because only the verb can see whether its arguments were typed.
+# Returns list(breaks, labels, right); `labels` is NULL if the user gave
+# `breaks` without labels (cutoff() needs none).
+#' @noRd
+.resolve_breaks <- function(object, alpha, higher_is_better, breaks = NULL,
+                            labels = NULL, shortcut_given = FALSE) {
+  if (is.null(breaks)) {
+    stopifnot(is.numeric(alpha), length(alpha) == 1, alpha > 0, alpha < 1,
+              is.logical(higher_is_better), length(higher_is_better) == 1,
+              !is.na(higher_is_better))
+    out <- .default_breaks(object, alpha = alpha,
+                           higher_is_better = higher_is_better)
+    if (!is.null(labels)) out$labels <- labels
+    return(out)
+  }
+
+  if (shortcut_given) {
+    stop("Give either `breaks`, or `alpha`/`higher_is_better`, not both: ",
+         "`alpha` and `higher_is_better` only build the default breaks.",
+         call. = FALSE)
+  }
+  if (!is.numeric(breaks) || length(breaks) < 3 || anyNA(breaks) ||
+      breaks[1] != 0 || breaks[length(breaks)] != 1 || any(diff(breaks) <= 0)) {
+    stop("`breaks` must be increasing percentiles from 0 to 1, with at least ",
+         "one cut point in between (e.g. `c(0, .05, 1)`).", call. = FALSE)
+  }
+  # Closed on the right: a percentile exactly at a break falls in the lower
+  # category, i.e. the boundary counts as abnormal in the lower tail.
+  list(breaks = breaks, labels = labels, right = TRUE)
 }
 
 ## =====================================================================
@@ -127,33 +164,43 @@ classify <- function(object, ...) UseMethod("classify")
 #' same way for parametric models (Crawford, RCI) and empirical percentile
 #' norms.
 #'
-#' If `breaks` is `NULL`, the model class supplies default breaks and labels
-#' built from `alpha` and `higher_is_better` (for
-#' [crawfordhowell_sc()]: `c(0, alpha, 1)`, "impaired" / "normal"). If you
-#' give `breaks`, you must also give `labels`.
+#' There are two ways to set the threshold, and you can use only one:
+#' * the shortcut, `alpha` and `higher_is_better`: the model class turns them
+#'   into its default breaks and labels (for [crawfordhowell_sc()]:
+#'   `c(0, alpha, 1)`, "impaired" / "normal");
+#' * explicit `breaks` on the percentile scale, with `labels`.
+#'
+#' Giving `breaks` together with `alpha` or `higher_is_better` is an error,
+#' because the threshold would be ambiguous. The breaks are always
+#' percentiles, never p-values; `alpha` is what links them to a test.
 #'
 #' For the Crawford methods, classifying at `alpha` gives the same verdict as
 #' the one-tailed test at `alpha`, because the one-tailed p equals the
-#' percentile.
+#' percentile. A score is classified as abnormal exactly when it is on the
+#' abnormal side of [cutoff()][cutoff.cnp_normmodel] (a score equal to the
+#' cut-off counts as abnormal): the two verbs share the same breaks.
 #'
 #' @param object A fitted `cnp` normative model.
 #' @param newdata A data.frame of covariates, one row per case, or `NULL` for
 #'   models without covariates.
 #' @param y Numeric: the case's (patients') observed score(s).
 #' @param alpha Numeric(1) between 0 and 1: the proportion of the reference
-#'   population classified as abnormal by the default breaks.
+#'   population classified as abnormal by the default breaks. Not with
+#'   `breaks`.
 #' @param higher_is_better Logical. `TRUE` (default) if higher scores are
 #'   better, so the abnormal tail is the lower one. Set `FALSE` for scores where
 #'   higher means worse (e.g. error counts, reaction times): the default breaks
-#'   then move to the upper tail.
+#'   then move to the upper tail. Not with `breaks`.
 #' @param breaks Optional numeric vector of cut points on the percentile scale,
-#'   from 0 to 1 (e.g. `c(0, .05, .10, 1)`). Overrides the class default.
+#'   increasing from 0 to 1 (e.g. `c(0, .05, .10, 1)`). Replaces the class
+#'   default; then don't give `alpha` or `higher_is_better`.
 #' @param labels Character vector of category names, one fewer than `breaks`.
 #'   Required when `breaks` is given; otherwise overrides the default labels.
 #' @param ... Unused.
 #' @return An ordered factor of verdicts, one per case, with the estimated
 #'   percentiles as attribute `"percentile"`.
-#' @seealso [crawfordhowell_sc()], [predict.cnp_crawfordhowell_sc()]
+#' @seealso [cutoff.cnp_normmodel()] for the raw scores at the same breaks;
+#'   [crawfordhowell_sc()], [predict.cnp_crawfordhowell_sc()]
 #' @export
 #' @examples
 #' fit <- crawfordhowell_sc(c(10, 12, 14, 16, 18))
@@ -176,29 +223,116 @@ classify <- function(object, ...) UseMethod("classify")
 classify.cnp_normmodel <- function(object, newdata = NULL, y, alpha = 0.05,
                                    higher_is_better = TRUE,
                                    breaks = NULL, labels = NULL, ...) {
-  stopifnot(is.numeric(alpha), length(alpha) == 1, alpha > 0, alpha < 1,
-            is.logical(higher_is_better), length(higher_is_better) == 1)
-  pct <- .ref_cdf(object, newdata, y)$percentile
-
-  if (is.null(breaks)) {
-    def <- .classify_defaults(object, alpha = alpha,
-                              higher_is_better = higher_is_better)
-    breaks <- def$breaks
-    if (is.null(labels)) labels <- def$labels
-    right <- def$right
-  } else {
-    if (is.null(labels)) {
-      stop("`labels` must be given when `breaks` is given.", call. = FALSE)
-    }
-    right <- TRUE
+  br <- .resolve_breaks(object, alpha = alpha,
+                        higher_is_better = higher_is_better,
+                        breaks = breaks, labels = labels,
+                        shortcut_given = !missing(alpha) ||
+                          !missing(higher_is_better))
+  if (is.null(br$labels)) {
+    stop("`labels` must be given when `breaks` is given.", call. = FALSE)
   }
 
-  out <- cut(pct, breaks = breaks, labels = labels, include.lowest = TRUE,
-             right = right, ordered_result = TRUE)
+  pct <- .ref_cdf(object, newdata, y)$percentile
+  out <- cut(pct, breaks = br$breaks, labels = br$labels,
+             include.lowest = TRUE, right = br$right, ordered_result = TRUE)
   attr(out, "percentile") <- pct
   out
 }
 
+#' Cut-off scores of a fitted `cnp` normative model
+#'
+#' The inverse of [classify()]. `classify()` starts from a patient's score and
+#' asks on which side of the threshold it falls; `cutoff()` starts from the
+#' threshold and returns the raw score where it lies, with no patient
+#' involved. Both use the same `breaks`, so a score is classified as abnormal
+#' exactly when it is on the abnormal side of the cut-off.
+#'
+#' Called on a grid of covariates (e.g. `expand.grid(age = ..., edu = ...)`),
+#' for models that have covariates, it will produce a norm table: one cut-off
+#' per profile, the table clinicians use.
+#'
+#' Methods:
+#' * [cutoff.cnp_normmodel()] -- the default for every normative model: the
+#'   reference quantile at each interior break (see `dev/DESIGN.md` §2).
+#'
+#' @param object A fitted `cnp` model.
+#' @param ... Passed to methods.
+#' @return The cut-off score(s); see the methods.
+#' @keywords internal
+#' @examples
+#' fit <- crawfordhowell_sc(c(10, 12, 14, 16, 18))
+#' cnp:::cutoff(fit)
+cutoff <- function(object, ...) UseMethod("cutoff")
+
+#' Cut-off scores at the classification breaks
+#'
+#' The default `cutoff()` method for every normative model. It resolves the
+#' breaks exactly as [classify.cnp_normmodel()] does, keeps the interior ones
+#' (0 and 1 correspond to minus and plus infinity) and returns the score at
+#' each of them, using the reference quantile (see [.ref_quantile()]).
+#'
+#' As in `classify()`, set the threshold either with the shortcut, `alpha` and
+#' `higher_is_better` (the model class turns them into its default breaks), or
+#' with explicit `breaks` on the percentile scale; not both. The breaks are
+#' always percentiles, never p-values: a two-sided p-value would correspond to
+#' two scores. For a one-sided Crawford test, `alpha` is both the
+#' significance level and the percentile.
+#'
+#' A score **equal** to a cut-off falls in the abnormal category, in both
+#' directions: with `higher_is_better = TRUE`, scores at or below the cut-off
+#' are abnormal; with `FALSE`, scores at or above it.
+#'
+#' There is no `y` (no patient is involved) and no `labels` (the result is
+#' scores, not categories).
+#'
+#' @param object A fitted `cnp` normative model.
+#' @param newdata A data.frame of covariates, one row per profile, or `NULL`
+#'   for models without covariates.
+#' @param alpha Numeric(1) between 0 and 1: the proportion of the reference
+#'   population classified as abnormal by the default breaks. Not with
+#'   `breaks`.
+#' @param higher_is_better Logical. `TRUE` (default) if higher scores are
+#'   better, so the cut-off is in the lower tail; `FALSE` puts it in the upper
+#'   tail. Not with `breaks`.
+#' @param breaks Optional numeric vector of cut points on the percentile scale,
+#'   increasing from 0 to 1 (e.g. `c(0, .05, .10, 1)`). Replaces the class
+#'   default; then don't give `alpha` or `higher_is_better`.
+#' @param ... Unused.
+#' @return For models without covariates, a numeric vector with one score per
+#'   interior break, named by its percentile as in [stats::quantile()]
+#'   (e.g. `"5%"`).
+#' @seealso [classify.cnp_normmodel()] for verdicts at the same breaks.
+#' @export
+#' @examples
+#' fit <- crawfordhowell_sc(c(10, 12, 14, 16, 18))
+#'
+#' # Default: scores at or below the 5th percentile are "impaired"
+#' cnp:::cutoff(fit)
+#'
+#' # A more lenient threshold
+#' cnp:::cutoff(fit, alpha = 0.10)
+#'
+#' # Scores where higher is worse (e.g. errors): the cut-off is in the upper tail
+#' cnp:::cutoff(fit, higher_is_better = FALSE)
+#'
+#' # Explicit breaks, e.g. with a borderline band: two cut-offs
+#' cnp:::cutoff(fit, breaks = c(0, .05, .10, 1))
+#'
+#' # The two verbs agree: a score at the cut-off is classified as impaired
+#' cnp:::classify(fit, y = cnp:::cutoff(fit))
+cutoff.cnp_normmodel <- function(object, newdata = NULL, alpha = 0.05,
+                                 higher_is_better = TRUE, breaks = NULL, ...) {
+  br <- .resolve_breaks(object, alpha = alpha,
+                        higher_is_better = higher_is_better,
+                        breaks = breaks,
+                        shortcut_given = !missing(alpha) ||
+                          !missing(higher_is_better))
+  probs <- br$breaks[-c(1, length(br$breaks))]   # interior breaks only (Exclude outer thresholds that will return -Inf and Inf)
+  out <- .ref_quantile(object, newdata, probs = probs)
+  names(out) <- paste0(formatC(100 * probs, format = "fg", width = 1,
+                               digits = 7), "%")
+  out
+}
 
 ## =====================================================================
 ## 3. Helpers

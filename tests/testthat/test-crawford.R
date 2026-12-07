@@ -93,8 +93,8 @@ test_that("a percentile exactly at the boundary counts as impaired", {
   p8  <- .ref_cdf(fit, y = 8)$percentile
   expect_equal(as.character(classify(fit, y = 8, alpha = p8)), "impaired")
   # Upper tail: intervals closed on the left, so the boundary is "impaired"
-  expect_true(.classify_defaults(fit, 0.05, higher_is_better = TRUE)$right)
-  expect_false(.classify_defaults(fit, 0.05, higher_is_better = FALSE)$right)
+  expect_true(.default_breaks(fit, 0.05, higher_is_better = TRUE)$right)
+  expect_false(.default_breaks(fit, 0.05, higher_is_better = FALSE)$right)
   expect_equal(as.character(classify(fit, y = 8, breaks = c(0, p8, 1),
                                      labels = c("a", "b"))), "a")
 })
@@ -126,4 +126,47 @@ test_that(".ref_quantile warns that newdata is ignored", {
   expect_warning(.ref_quantile(make_fit(), newdata = data.frame(age = 70),
                                probs = .05),
                  "ignored")
+})
+
+# --- cutoff (parent method) -------------------------------------------------
+
+test_that("cutoff gives the hand-computed cut-off scores", {
+  fit <- make_fit()
+  # y = 14 + qt(probs, 4) * sqrt(12)
+  expect_equal(unname(cutoff(fit)), 6.615066, tolerance = 1e-6)
+  expect_equal(unname(cutoff(fit, alpha = 0.10)), 8.688818, tolerance = 1e-6)
+  expect_equal(unname(cutoff(fit, higher_is_better = FALSE)), 21.38493,
+               tolerance = 1e-6)
+  expect_equal(unname(cutoff(fit, breaks = c(0, .05, .10, 1))),
+               c(6.615066, 8.688818), tolerance = 1e-6)
+})
+
+test_that("cutoff names each score by its percentile, as quantile() does", {
+  expect_named(cutoff(make_fit()), "5%")
+  expect_named(cutoff(make_fit(), breaks = c(0, .025, .10, 1)),
+               c("2.5%", "10%"))
+})
+
+test_that("cutoff warns that newdata is ignored", {
+  expect_warning(cutoff(make_fit(), newdata = data.frame(age = 70)),
+                 "ignored")
+})
+
+test_that("classify and cutoff agree at the boundary, in both directions", {
+  fit <- make_fit()
+  lo <- cutoff(fit)
+  expect_equal(as.character(classify(fit, y = lo)), "impaired")
+  expect_equal(as.character(classify(fit, y = lo + 0.01)), "normal")
+
+  hi <- cutoff(fit, higher_is_better = FALSE)
+  expect_equal(as.character(classify(fit, y = hi, higher_is_better = FALSE)),
+               "impaired")
+  expect_equal(as.character(classify(fit, y = hi - 0.01,
+                                     higher_is_better = FALSE)), "normal")
+
+  # With explicit breaks: three categories, two cut-offs
+  br <- c(0, .05, .10, 1)
+  v <- classify(fit, y = cutoff(fit, breaks = br), breaks = br,
+                labels = c("impaired", "borderline", "normal"))
+  expect_equal(as.character(v), c("impaired", "borderline"))
 })

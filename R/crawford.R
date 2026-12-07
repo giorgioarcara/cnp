@@ -3,7 +3,8 @@
 # One patient's score compared with a (small) control sample, accounting for
 # the sampling error of the control mean and SD. Class `cnp_crawfordhowell_sc`
 # implements the `cnp_normmodel` contract (R/normmodel.R, dev/DESIGN.md §3):
-# `.ref_cdf()` and `.classify_defaults()`; `classify()` comes from the parent.
+# `.ref_cdf()`, `.ref_quantile()` and `.default_breaks()`; `classify()` and
+# `cutoff()` come from the parent.
 #
 # This class has no covariates, so `newdata` is unused and the score is `y`.
 # The formula version, `crawford_reg(score ~ 1, data)`, is planned
@@ -110,8 +111,10 @@ new_crawfordhowell_sc <- function(mean, sd, n, se = crawfordhowell_se(sd, n),
 #' # Two patients, scoring 2 and 8
 #' predict(fit, y = c(2, 8))
 #'
-#' # Verdicts (classify() is not exported yet)
+#' # Verdicts, and the raw-score cut-off they correspond to
+#' # (classify() and cutoff() are not exported yet)
 #' cnp:::classify(fit, y = c(2, 8))
+#' cnp:::cutoff(fit)
 crawfordhowell_sc <- function(controls) {
   stopifnot(is.numeric(controls), length(controls) > 2)
   new_crawfordhowell_sc(
@@ -156,13 +159,13 @@ print.cnp_crawfordhowell_sc <- function(x, ...) {
   data.frame(stat = stat, df = df, percentile = percentile, p = percentile)
 }
 
-# Default classification: one-sided at `alpha`, in the abnormal tail.
-# `right` is chosen so a percentile exactly at the boundary counts as impaired
-# in both directions.
+# Default breaks (used by classify() and cutoff()): one-sided at `alpha`, in
+# the abnormal tail. `right` is chosen so a percentile exactly at the boundary
+# counts as impaired in both directions.
 #' @export
 #' @noRd
-.classify_defaults.cnp_crawfordhowell_sc <- function(object, alpha,
-                                                     higher_is_better, ...) {
+.default_breaks.cnp_crawfordhowell_sc <- function(object, alpha,
+                                                  higher_is_better, ...) {
   if (higher_is_better) {
     list(breaks = c(0, alpha, 1), labels = c("impaired", "normal"),
          right = TRUE)

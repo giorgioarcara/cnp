@@ -11,6 +11,12 @@ quantities (§2), `classify()` cuts the percentile scale, and `predict()` has on
 required column, `percentile` (§3, §5). Open questions 1–4 and 8 are updated
 accordingly (§12).
 
+Revised again 2026-12-07: `cutoff()` is implemented. Thresholds are always
+percentiles, `alpha`/`higher_is_better` and `breaks` can't be given together,
+and both verbs resolve breaks through one helper, `.resolve_breaks()`, built
+on each class's `.default_breaks()` (renamed from `.classify_defaults()`; §2,
+"Thresholds").
+
 Source material being folded in:
 
 - `2026-ICC-RCI/R_functions/change_functions.R`: `RCI`, `mRCI`, `RCI_ICC`,
@@ -188,6 +194,37 @@ produces a **norm table**, which is what clinicians actually use. It replaces
 the per-method `*_table()` loops (e.g. `CGcut.off.multi_table`) with a single
 generic.
 
+`cutoff()` takes no `y` (there is no patient) and no `labels` (it returns
+scores, not categories). It returns the score at each **interior** break; a
+score equal to the cut-off falls in the abnormal category, as in
+`classify()`.
+
+### Thresholds: `breaks` are percentiles, `alpha` is the shortcut
+
+Decided 2026-12-07; applies to both `classify()` and `cutoff()`.
+
+- **`breaks` are always on the percentile scale** (lower tail), never on the
+  p-value scale, and the verbs have no `p` argument. A p-value can't be
+  inverted into one score (a two-sided p = .05 corresponds to percentiles
+  .025 *and* .975); percentile norms have no p-value at all; and `p` already
+  names the p-value column of `predict()`.
+- **`alpha` is the bridge**: the proportion of the reference population
+  called abnormal. With `higher_is_better`, the class default turns it into
+  percentile breaks (Crawford `c(0, alpha, 1)` or `c(0, 1 - alpha, 1)`, RCI
+  `c(0, alpha/2, 1 - alpha/2, 1)`). For a one-sided Crawford test, `alpha` is
+  both the significance level and the percentile.
+- **`alpha`/`higher_is_better` and `breaks` are two ways to say the same
+  thing: giving `breaks` together with an explicit `alpha` or
+  `higher_is_better` is an error**, not a silent precedence rule. The
+  defaults alone are not a conflict (checked with `missing()` in the verb).
+- Both verbs resolve breaks through **one internal helper**
+  (`.resolve_breaks()`, built on each class's `.default_breaks()`), so a score is
+  "impaired" exactly when it is on the abnormal side of `cutoff()`.
+- Explicit `breaks` must increase from 0 to 1 with at least one cut point in
+  between (`c(0, .05, 1)`); `cutoff()` returns the score at each interior
+  break. A score equal to a cut-off falls in the abnormal category, in both
+  directions (`right = TRUE` in the lower tail, `FALSE` in the upper one).
+
 ## 3. Four layers
 
 ```
@@ -230,8 +267,11 @@ The quantile argument is called `probs`, as in `stats::quantile()`, and never
 `p`, so it cannot be confused with a p-value. `.ref_cdf` returns an **estimate**: the percentile of the reference
 population, not a test result (see §2, "Four quantities").
 
-Each subclass also supplies its constructor, `print()`, and default `breaks` /
-`labels` for `classify()`. The parent class `cnp_normmodel` implements
+Each subclass also supplies its constructor, `print()`, and its default
+`breaks` / `labels`, through
+`.default_breaks(object, alpha, higher_is_better) -> list(breaks, labels, right)`.
+Both `classify()` and `cutoff()` read them through the parent helper
+`.resolve_breaks()`, so a class states its defaults once. The parent class `cnp_normmodel` implements
 `predict()`, `classify()` and `cutoff()` **once** on top of the contract, plus
 the internal helper `p_alternative(p, alternative)` used by the `*_test()`
 wrappers. A subclass overrides a method only when it genuinely has to
@@ -249,7 +289,13 @@ classify(object, newdata, y, alpha = 0.05, higher_is_better = TRUE,
          breaks = NULL, labels = NULL)
                                    -> factor verdict (percentile as attribute)
 cutoff(object, newdata, alpha = 0.05, higher_is_better = TRUE,
-       breaks = NULL)              -> data.frame: newdata + raw score at each break
+       breaks = NULL)              -> raw score at each interior break, named "5%", …
+                                      (no covariates: numeric vector; with
+                                      covariates, planned: newdata + one column
+                                      per break)
+                                   # breaks: percentile scale; alpha and
+                                   # higher_is_better only build default
+                                   # breaks; giving both is an error (§2)
 print(object) / summary(object) / plot(object)
 ```
 
@@ -391,6 +437,10 @@ The result is three entry levels for three kinds of user:
   `*_test()` wrappers, only for methods with a test), and `higher_is_better`
   for verdicts (`classify()`, `cutoff()`). Same meaning across all methods.
   The wrappers default `alternative` from `higher_is_better`.
+- **Thresholds are percentiles; `alpha` is the shortcut**: the verbs cut at
+  `breaks` on the percentile scale and never take a `p` argument; `alpha` and
+  `higher_is_better` only build a class's default breaks, and giving them
+  together with `breaks` is an error (§2, "Thresholds").
 - **SEs (and similar fitted quantities) are computed in helpers**: when a
   quantity, typically a standard error, is needed by more than one method of a
   class (`.ref_cdf`, `.ref_quantile`, `predict`, …), it gets **one** Layer-1
@@ -729,6 +779,7 @@ Defer this until someone asks for it — indirection costs transparency.
 4. One-sided vs two-sided thresholds — *provisional answer:* no longer a
    global choice; it is each class's default `breaks` (one-sided for Crawford
    and percentiles, two-sided for RCI; §2). Default `alpha = 0.05`.
+   Giving both `alpha` and `breaks` is an error (decided 2026-12-07, §2).
 5. Keep `change_func(method = "mRCI")` as a thin back-compat shim?
 6. Constructor and class names: `crawford_reg()` / `cg2006()` /
    `single_case()`.

@@ -1,4 +1,4 @@
-# Tests for the RCI family (R/rci.R). See dev/DESIGN-change-methods.md.
+# Tests for the RCI family (R/rci.R). See dev/DESIGN.md.
 #
 # The core functions in section 1 are the readable spec, so they are tested
 # against hand-computed values rather than against each other.

@@ -1,4 +1,4 @@
-# cnp roadmap: steps 2–7, written as exercises
+# cnp roadmap: steps 2–12 (2–6 written as exercises, 7–12 as projects)
 
 Written 2026-12-07 on branch `v0.2`. Step 1 (`.ref_quantile()`) is done:
 commit `12ce665`. Step 2 (`cutoff()`) is done too; it was written by Claude
@@ -20,6 +20,11 @@ The package's four aims (DESIGN.md §1):
 3. provide DGMs (data-generating models) to test methods;
 4. provide **thresholds** (percentiles, cut-off tables) and **inference**
    (Crawford t-tests, RCI).
+
+Added 2026-12-08 (PROJECT-PLAN-cnp.md): support both *applying* and
+*developing* methods and tests; simulation studies with performance metrics
+(DESIGN.md §8.6); reliability and agreement (§8.7); developer tooling (§8.8);
+vignettes (§8.9). This is aim 5 in DESIGN.md §1; steps 8–12 cover it.
 
 The old code has one function per method *and* per task. For example, there
 is `CGcut.off.bv` for one patient and `CGcut.off.bv_table` for a norm table,
@@ -95,6 +100,11 @@ something new:
 | 5 RCI | a second family of methods (old code) | can absorb existing code under tests |
 | 6 percentile norms | a method with no test statistic | is general enough (the hardest test) |
 | 7 DGMs + `regr_methods.R` | the large refactor | — uses everything above |
+| 8 simulation engine + metrics | conditions × replications, performance measures | lets any method be checked against a known truth |
+| 9 reliability | ICC2, test-retest summary | shares one SEdiff with the RCI |
+| 10 contract checker, scaffolders | tools for new methods and studies | can be followed by someone who did not write it |
+| 11 vignettes | documentation for both audiences | — explains everything above |
+| 12 candidates | ROC, norm coverage, data checks, … | — |
 
 The large refactor (step 7) comes last on purpose. By then the contract has
 been proven on three classes, and you'll have practised refactoring under
@@ -389,6 +399,132 @@ contract proven on three classes, and practice refactoring under tests
 
 Run the golden-master check (`Rscript dev/golden-master/compare_adjscores.R`)
 after each chunk of the `regr_methods.R` refactor.
+
+**Extra covariates.** The refactor also generalises Arcara (2024) to more
+predictors than age, education and sex (the Biundo project uses a third one).
+With any other predictor the function warns that the method was validated only
+with age, education and sex (DESIGN.md §8.3). Write a test for the warning.
+
+---
+
+## Step 8: simulation engine and performance metrics
+
+- [ ] **Done**
+
+**Why this step.** Aim 3 and the new simulation aim: check any method against
+a known truth, with performance measures that say how precise they are.
+
+**Why now.** It needs the DGMs (first half of step 7), and nothing else. It
+can start as soon as `dgm_testretest()` exists.
+
+**Write** (DESIGN.md §8.6):
+
+- `sim_design()`, `sim_run()`, `sim_check()`, `sim_nsim()`;
+- the `perf_*()` metrics, each returning the estimate and its MCSE, and
+  `sim_summarise()` taking metrics as a list of functions;
+- `plot_perf()`, `plot_type1()`, `plot_power()`;
+- port the Oliva SimulationRC DGMs and methods into this structure. Do not
+  copy its layout: methods are applied to the same data, raw results are
+  stored, seeds are set and recorded, and the MCSE is fixed (§8.6 lists the
+  issues).
+
+**Done when:**
+
+- each `perf_*()` returns known values on hand-made vectors (e.g.
+  `perf_coverage()` on 3 CIs out of 4 containing the truth gives .75);
+- re-running Oliva's sanity check (normal data, norm n = 1000, no change)
+  gives a Type I error within ±2 MCSE of .05 for RCI and CG2006;
+- two runs with the same master seed give identical results, also in
+  parallel.
+
+---
+
+## Step 9: reliability and agreement
+
+- [ ] **Done**
+
+**Why this step.** ICC and test-retest statistics are needed by every test
+developer, and by the RCI (SEdiff).
+
+**Why now.** Independent of steps 3–8; it can be done any time after step 5,
+when `sediff_icc()` has its final place.
+
+**Write** (DESIGN.md §8.7): `icc_agreement()` with ICC2 as default;
+`retest_reliability()` returning a `cnp_retest` object with `print(verbose =
+TRUE)` and `summary()`. Move `psych` to `Imports`. Settle open question 15
+(`lmer`) first.
+
+**Done when:** the numbers match the GEMS-Albanian test-retest table and the
+Ziccardi `rci_icc.R` results; the verbose print reads well to a clinician (ask
+one).
+
+---
+
+## Step 10: contract checker, then scaffolders
+
+- [ ] **Done**
+
+**Why this step.** Developers of new methods (one of the two audiences) need
+to know whether their method fits the package, and a quick way to start.
+
+**Why now.** `check_cnp_method()` can be written right after step 4 and used
+in every later step. The scaffolders wait until steps 3–6 are done, so the
+templates do not change with every contract revision.
+
+**Write** (DESIGN.md §8.8): `check_cnp_method()` + `expect_cnp_contract()`;
+then `use_cnp_method()` and `use_cnp_simulation()` with templates in
+`inst/templates/`. Settle open question 16 (exported or internal).
+
+**Done when:** `expect_cnp_contract()` passes on the Crawford, RCI and
+percentile classes; a method scaffolded with `use_cnp_method("dummy")`,
+filled in minimally, passes it and `devtools::check()`; a study scaffolded
+with `use_cnp_simulation()` runs end to end.
+
+---
+
+## Step 11: vignettes
+
+- [ ] **Done**
+
+**Why this step.** The package is for two audiences; vignettes are how both
+learn it.
+
+**Write** (DESIGN.md §8.9), in this order, each from an existing source where
+there is one: getting started; regression norms and ES; single case; reliable
+change; reliability (ICC, SEM, MDC); cut-offs and reliability; normative vs
+ROC cut-offs; developing a neuropsychological test; developing a new method in
+cnp; designing a simulation study.
+
+Write each vignette when the functions it shows exist, not all at the end.
+Long simulations use precomputed results so `R CMD check` stays fast.
+
+**Done when:** `devtools::check()` builds all vignettes without notes.
+
+---
+
+## Step 12, later: candidates from other projects
+
+- [ ] **Done**
+
+Material found in `~/Documents/Projects` (details in PROJECT-PLAN-cnp.md):
+
+- **Diagnostic accuracy** (`2026 - Random Matrices/.../roc_utils.R`):
+  `roc_cutoff()` (Youden, or specificity ≥ x, with leave-one-out), AUC with
+  bootstrap CI, Wilson CIs, PPV/NPV across base rates. Bayesian ROC (Scandola)
+  later.
+- **Regression-based change** (Ziccardi): decline/stable/improvement,
+  diagnostics (Breusch–Pagan, VIF, influence), z-profile plot. Port its
+  testthat tests.
+- **Norm coverage** (Biundo `count_similar.R`, Mahalanobis distance): how many
+  normative participants resemble this patient; partial-effect and diagnostic
+  plots for regression norms.
+- **`check_norm_data()`**, on the dataguard design (issue table, codebook
+  ranges, S3 report).
+- **Not started anywhere:** base rates of low scores across a battery
+  (simulated from the DGMs); Bayesian single-case tests (`singcar` as test
+  oracle).
+
+Turn each into its own step when it becomes a priority.
 
 ---
 

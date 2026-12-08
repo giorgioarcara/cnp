@@ -1,7 +1,14 @@
 # Design note — architecture of `cnp`
 
-Status: **draft for discussion**. Nothing here is implemented in the package yet
-except the RCI scaffold in `R/rci.R` (marked `@keywords internal`, not exported).
+Status: **draft for discussion**, partly implemented. Implemented so far: the
+parent class and verbs in `R/normmodel.R` (`classify()`, `cutoff()`, breaks
+resolution), the Crawford–Howell class in `R/crawford.R`, and the RCI scaffold
+in `R/rci.R` (`@keywords internal`, not exported). Progress is tracked in
+[ROADMAP.md](ROADMAP.md).
+
+Revised 2026-12-08: added simulation studies and performance metrics (§8.6),
+reliability and agreement (§8.7), developer tooling (§8.8), vignettes (§8.9);
+`psych` moves to Imports (§10).
 
 This note started as the design for the change-detection (RCI) methods and was
 then generalized to the whole package. The RCI-specific material is now §8.1.
@@ -38,6 +45,10 @@ Package aims (from `PROJECT-PLAN-cnp.md`):
 3. Provide several **DGMs** (data-generating models) to test methods.
 4. Provide functions for **thresholds** (e.g. percentiles, cut-off tables)
    and for **inference** (e.g. Crawford t-tests).
+5. Serve **two audiences**: people applying existing methods, and people
+   developing new methods or tests (added 2026-12-08). This brings in
+   simulation studies with performance metrics (§8.6), reliability and
+   agreement (§8.7), developer tooling (§8.8) and vignettes (§8.9).
 
 Design priorities, in order:
 
@@ -471,6 +482,10 @@ The result is three entry levels for three kinds of user:
 | `equivalent_scores.R` | ES, tolerance limits |
 | `percentiles.R` | percentile norms |
 | `dgm.R` | DGM objects + `simulate()` methods (wrapping `simulation.R`) |
+| `sim_engine.R` | `sim_design()`, `sim_run()`, `sim_check()`, `sim_nsim()` (§8.6) |
+| `performance.R` | `perf_*()` metrics, `sim_summarise()`, `plot_perf()` (§8.6) |
+| `reliability.R` | `icc_agreement()`, `retest_reliability()`, `cnp_retest` methods (§8.7) |
+| `devtools.R` | `check_cnp_method()`, `use_cnp_method()`, `use_cnp_simulation()` (§8.8); templates in `inst/templates/` |
 | `simulation.R`, `reliability_simulation.R`, `transformations.R`, `utils.R`, `plotting.R` | as now |
 
 ## 7. Alternatives considered (pros / cons)
@@ -701,6 +716,20 @@ wrappers around the presets, returning the old list shape.
   is load-bearing (see CLAUDE.md). `adjust_scores()` must keep it, and
   `reg_select()` must record the encoding it used.
 
+**Extra covariates (decided 2026-12-08).** The refactor generalises the Arcara
+(2024) method to more predictors than age, education and sex (the Biundo
+project already uses a third covariate: `adjscores_A2024_v3_thirdcenafter`).
+The method was validated only with age, education and sex, so when any other
+predictor is used the function warns:
+
+> Arcara (2024) was validated only with age, education and sex as predictors;
+> results with other predictors (`<names>`) have not been tested.
+
+A testthat test checks that the warning appears with a third covariate and
+does not appear with age/education/sex only. The roxygen `@details` states the
+same limitation. DGM simulations (§8.6) are the way to test the extension
+before the warning is relaxed.
+
 ### 8.4 Percentile norms
 
 `percentile_norms(formula or strata, data)` → `cnp_percentile`. The cdf is the
@@ -724,6 +753,227 @@ See Layer 3 (§3). The first DGMs to write: `dgm_linear()` (wrapping
 (controls + a patient with a known deficit, for Crawford power and
 false-positive checks).
 
+Further DGMs to port: the test-retest generators of `2026 - Oliva SimulationRC`
+(normal via `MASS::mvrnorm`, skew-normal and t via `sn`, with the t variance
+rescaled to 1), and the true + error generator of `2025 - Cutoffs-Reliability`
+(σ_E = σ_T·√((1−ρ)/ρ)). `MASS` and `sn` go in `Suggests`.
+
+### 8.6 Simulation studies and performance metrics
+
+Simulations are a central part of the package: to check that a method does
+what it claims, to compare methods, to size a normative sample, and to teach.
+This section describes how a simulation study is planned, run, summarised,
+checked and plotted. It is a layer on top of the DGMs (§8.5).
+
+#### ADEMP: how a simulation study is planned
+
+ADEMP is a checklist for planning and reporting a simulation study, from
+Morris, White & Crowther (2019), "Using simulation studies to evaluate
+statistical methods", *Statistics in Medicine*. Each letter is one decision,
+written down before any code is run:
+
+- **A – Aims**: what question the simulation answers. *Example:* does the RCI
+  keep Type I error at .05 when the normative sample is small or the data are
+  skewed?
+- **D – Data-generating mechanisms**: how the data are simulated, and which
+  factors vary across conditions. *Example:* bivariate test-retest scores;
+  normative n ∈ {5, …, 500}, r ∈ {.5, .7, .9}, practice effect, distribution.
+- **E – Estimands (or targets)**: the true quantity each method tries to
+  recover or test. *Example:* whether the patient truly changed (effect = 0
+  vs ≠ 0), or the true cut-off score.
+- **M – Methods**: the procedures being compared. *Example:* RCI, mRCI,
+  RCI-ICC, Crawford–Garthwaite regression.
+- **P – Performance measures**: how methods are judged, each reported with its
+  Monte Carlo SE. *Example:* Type I error, power, bias, empirical SE, RMSE,
+  coverage, sensitivity/specificity.
+
+In cnp, ADEMP appears in three places: `use_cnp_simulation()` writes an
+`ADEMP.md` template with these five headings (§8.8); the engine's parts map
+onto the letters (DGMs = D, `analyse` = M, `perf_*()` = P); and the "Designing
+a simulation study" vignette follows the five steps. For a longer template
+(planning, preregistration, reporting) see Siepe et al. (2024, *Psychological
+Methods*).
+
+#### Structure (and how it differs from Oliva SimulationRC)
+
+`2026 - Oliva SimulationRC` is the starting point. It works, but cnp uses a
+different structure, following ADEMP and the generate → analyse → summarise
+split used by SimDesign (Chalmers & Adkins 2020). The engine is written
+in-house in base R (decided 2026-12-08); `future` / `future.apply` are
+optional, for parallel runs.
+
+1. **Methods are applied to the same data, not crossed in the grid.** Oliva
+   puts `method` in the parameter grid, so each method sees different simulated
+   data. In cnp each replication generates one dataset and runs every method on
+   it. Comparisons between methods are then paired (lower Monte Carlo error),
+   and data are generated once instead of once per method.
+2. **Generate, analyse, summarise are three separate functions** written by the
+   user: `generate(cond)` returns a dataset (usually via a `cnp_dgm`);
+   `analyse(data, cond)` returns one row per method. The engine only loops,
+   seeds and catches errors.
+3. **Raw results are stored; metrics are computed afterwards.** Each
+   replication stores a long table: condition id, rep, method, statistic, p,
+   decision, estimate, SE, CI. A new metric then needs no re-run. One file is
+   saved per condition, so a crashed run resumes where it stopped.
+4. **Seeds.** One master seed; a seed per condition derived from it
+   (L'Ecuyer-CMRG streams when parallel); each seed is stored with the results;
+   `future.seed = TRUE` in parallel runs.
+5. **Two kinds of variability, labelled separately.**
+   - *Monte Carlo uncertainty*: the MCSE of a performance measure. It shrinks
+     as `nsim` grows and says how precise the simulation is.
+   - *Between-normative-sample variability*: when each replication draws one
+     normative sample and many patients (as in Oliva), the rate within one
+     replication is the error rate *of that normative sample*. Its quantiles
+     answer a clinical question ("with n = 10 norms, the Type I error of a
+     given normative sample ranges from 2% to 15%") and do not shrink with
+     `nsim`.
+6. **`nsim` is chosen from a target MCSE** (`sim_nsim()`), not hard-coded.
+   For a proportion p with one test per replication, nsim = p(1−p)/MCSE²
+   (p = .05, MCSE = .005 → 1,900). With many patients per replication, use
+   the SD of the per-replication rate from a pilot run: nsim = SD²/MCSE².
+7. **Checks are part of the run**: DGM recovery (the simulated correlation and
+   mean shift are recovered, as Oliva's tests already do, moved to testthat);
+   a sanity condition (large n, normal data) where every valid method gives
+   ≈ α; failure and NA rates by condition.
+8. **Plots**: rate against normative n, faceted by the other factors, with
+   error bars at ±1.96 MCSE and reference lines (α, .80); a nested-loop plot
+   (Rücker & Schwarzer 2014) to show many conditions (e.g. Oliva's 8,064) in
+   one figure.
+
+Issues in the Oliva code that must not be ported:
+
+- its MCSE is `sqrt(p(1−p)/n_sim)`, but each replication is a proportion over
+  `pat_n` patients sharing one normative sample, so the correct MCSE is
+  `sd(x)/sqrt(n_sim)`;
+- no seed, and `future_lapply()` without `future.seed`;
+- no NA handling or failure tracking;
+- `get()` inside `aes()` (use `.data[[ ]]`);
+- `alpha` hard-coded inside `prop_below()`.
+
+#### Functions
+
+**Engine** (`sim_engine.R`):
+
+- `sim_design(..., .filter = NULL)`: the condition grid (`expand.grid` + a
+  filter for impossible combinations), with a condition id.
+- `sim_run(design, generate, analyse, nsim, seed, parallel = FALSE,
+  save_dir = NULL)`: runs every condition; wraps each replication in
+  `tryCatch`, recording errors and warnings; returns raw results in long
+  format with the condition columns (class `cnp_simres`).
+- `sim_check(results, target_mcse = NULL)`: failure/NA rate by condition,
+  replications reached, and whether each MCSE is below the target.
+- `sim_nsim(target_mcse, p = NULL, sd = NULL)`: replications needed.
+
+**Metrics** (`performance.R`), Layer 1: pure functions; each returns the
+estimate and its MCSE (formulas from Morris et al. 2019, Table 6):
+
+| function | measure | MCSE |
+|---|---|---|
+| `perf_rejection(x, crit)` | rejection rate: Type I error when the true effect is 0, power otherwise | `sqrt(p(1−p)/nsim)` for one test per rep; `sd/sqrt(nsim)` for a rate per rep |
+| `perf_bias(est, true)` | mean(est) − true | empSE/√nsim |
+| `perf_empse(est)` | SD of the estimates | empSE/√(2(nsim−1)) |
+| `perf_mse(est, true)` | MSE and RMSE | Morris et al. formula |
+| `perf_coverage(lo, hi, true)` | share of CIs containing the true value | `sqrt(c(1−c)/nsim)` |
+| `perf_relerror_se(se, est)` | mean model SE vs empirical SE | Morris et al. formula |
+| `perf_sens_spec(flag, truth)` | sensitivity, specificity, PPV, NPV | binomial |
+| `perf_spread(x, probs)` | between-replication variability: quantiles, SD, min/max | — |
+
+- `sim_summarise(results, by, metrics = list(...))`: metrics are a named list
+  of functions, so users add their own without touching the package. Presets
+  such as `metrics_test()` (rejection + spread) and `metrics_estimate()` (bias,
+  empSE, RMSE, coverage).
+
+**Plots**: `plot_perf(summary, x, y, colour, facets, ref)`, with presets
+`plot_type1()` (ref .05) and `plot_power()` (ref .80) ported from Oliva's
+`figure_functions.R`; `plot_nested_loop()` later. `ggplot2` in `Suggests`, with
+a base-graphics fallback.
+
+### 8.7 Reliability and agreement
+
+Two functions; `psych` moves to `Imports` (§10).
+
+**`icc_agreement(ratings, type = "ICC2", conf = .95)`** wraps `psych::ICC()`.
+The default is **ICC2**: two-way random effects, absolute agreement, single
+rater (Shrout & Fleiss ICC(2,1); McGraw & Wong ICC(A,1)). It is the right
+choice when raters are a sample of possible raters and scores are used as
+absolute values, which is the usual case in clinical neuropsychology. Making
+it the default avoids the common mistake of reporting ICC3 (consistency),
+which ignores systematic differences between raters and so looks better. Any
+other type needs an explicit argument, and the output always names the type.
+The `lmer` setting of `psych::ICC()` is fixed explicitly (open question 15).
+
+**`retest_reliability(xt0, xt1, conf = .95)`** is the high-level test-retest
+function. It returns a `cnp_retest` object with:
+
+- ICC2 with CI (sessions play the role of raters), Pearson r and Spearman ρ;
+- practice effect: mean difference, paired test, d_z;
+- SEM = SD·√(1 − ICC), SEdiff = √(SEM₀² + SEM₁²), MDC90 and MDC95;
+- Bland–Altman bias and limits of agreement.
+
+`print(x, verbose = TRUE)` explains each number in plain words and how to use
+it, e.g. "ICC2 = .82: 82% of the score variance reflects stable differences
+between people", "MDC95 = 4.2: a change smaller than 4.2 points cannot be
+told apart from measurement error", or "Pearson r is higher than ICC2: scores
+rise on retest (practice effect); r ignores this, ICC2 does not".
+`verbose = FALSE` prints the table only; `summary()` returns it as a
+data.frame. The text can draw on the book note
+`2025-Book-Psychometrics/.../ICC_details.qmd`.
+
+`sediff_icc()` and `sediff_pearson()` (`rci.R`) become internal helpers shared
+by `rci()` and `retest_reliability()`, so the SEdiff is computed in one place.
+
+### 8.8 Developer tooling
+
+For people who add a method to cnp, or who run a simulation study with it.
+
+- **`check_cnp_method(obj)`**: checks that a fitted object follows the
+  contract: the class chain ends in `cnp_normmodel`; `.ref_cdf()`,
+  `.ref_quantile()` and `.default_breaks()` exist and return the right shapes;
+  `.ref_quantile()` inverts `.ref_cdf()`; and the round trip
+  `classify(fit, y = cutoff(fit))` puts each cut-off on the abnormal side. A
+  testthat wrapper `expect_cnp_contract()` makes it a one-line test. **Build
+  this first**: it is useful now, and the scaffolders rely on it.
+- **`use_cnp_method("name")`**: writes `R/<name>.R` (constructor + contract
+  methods + `print()`, with roxygen), `tests/testthat/test-<name>.R`
+  (`expect_cnp_contract()` + a placeholder for published reference values) and
+  a checklist of what to fill in. Templates live in `inst/templates/`; files
+  are written with base `writeLines()` (no `usethis` dependency). **Build it
+  after roadmap steps 3–6**, when the contract has been proven on three
+  classes; before then the templates would need rewriting after each change.
+- **`use_cnp_simulation("name", path)`**: creates a study folder with
+  `ADEMP.md` (the five headings, §8.6), `dgm.R`, `methods.R`, `run.R` (master
+  seed, `sim_design()`, `sim_run()`), `checks.R` (`sim_check()`, DGM recovery,
+  sanity condition) and `plots.R`.
+
+### 8.9 Vignettes
+
+For people applying methods:
+
+1. *Getting started*: one patient, from raw score to verdict.
+2. *Regression norms and Equivalent Scores*: from
+   `2024 - Improving ES/.../Tutorial/Tutorial.Rmd`.
+3. *Single-case comparison* (Crawford–Howell, Crawford–Garthwaite).
+4. *Reliable change*: the RCI family, with results from the Oliva/ICC-RCI
+   simulations.
+5. *Reliability: choosing an ICC, SEM, MDC*: from the book note
+   `ICC_details.qmd`.
+6. *Cut-offs and reliability*: from the `2025 - Cutoffs-Reliability` README.
+7. *Normative vs ROC cut-offs*: from the book note
+   `cutoff_normativi_e_roc.qmd`.
+
+For people developing:
+
+8. *Developing a neuropsychological test: best practices*: normative sample
+   (size, coverage of age/education), reliability, choosing and reporting
+   cut-offs, what to publish so others can use the norms.
+9. *Developing a new method in cnp*: the contract, `use_cnp_method()`, tests
+   against published values, the golden master.
+10. *Designing a simulation study*: ADEMP, DGMs, metrics and MCSE,
+    `use_cnp_simulation()`.
+
+Vignettes that run long simulations use precomputed results stored in the
+package, so `R CMD check` stays fast.
+
 ## 9. Extensibility for third parties
 
 Preferred: `match.arg()` + good docs. Adding a method = one core function + one
@@ -741,8 +991,12 @@ Defer this until someone asks for it — indirection costs transparency.
 
 ## 10. Dependencies
 
-- `psych` → `Suggests`. `sediff_icc()` guards with
-  `if (!requireNamespace("psych", quietly = TRUE)) stop(...)`.
+- `psych` → **`Imports`** (changed 2026-12-08; was `Suggests`). ICC is now
+  core (inter-rater agreement and test-retest, §8.7), so the
+  `requireNamespace()` guard in `sediff_icc()` goes.
+- `Suggests`: `future` + `future.apply` (parallel simulations), `ggplot2`
+  (performance plots, with a base-graphics fallback), `MASS` and `sn` (DGMs,
+  §8.5), `knitr` + `rmarkdown` (`VignetteBuilder: knitr`).
 - Crawford–Garthwaite: **implement in-house**. Thanks to the `lm` equivalence
   (§8.2) it is a few lines, so vendoring the old scripts or depending on
   `singcar` is unnecessary. `singcar` (Rittmo & McIntosh) may go in
@@ -764,6 +1018,12 @@ Defer this until someone asks for it — indirection costs transparency.
    (adjustment) + ES on the contract, behind the golden master; presets for
    the five legacy methods; deprecated wrappers for `adjscores_*_v*`;
    `es_test()` wrapper.
+6. Simulation engine and performance metrics (§8.6).
+7. Reliability and agreement (§8.7).
+8. Contract checker, then scaffolders (§8.8).
+9. Vignettes (§8.9).
+
+The detailed order is in ROADMAP.md (steps 8–12).
 
 ## 12. Open questions
 
@@ -807,8 +1067,37 @@ Defer this until someone asks for it — indirection costs transparency.
 14. For every current test method the `p` column equals `percentile`. Keep
     both (different meaning, and future tests may differ) or drop `p` from
     `predict()` and compute it only in the wrappers?
+15. `psych::ICC(lmer = )`: the Ziccardi code uses the default `TRUE`, the
+    ICC-RCI code uses `FALSE`. They agree on complete data and differ with
+    missing data (`lmer = TRUE` needs `lme4`). Pick one, set it explicitly in
+    `icc_agreement()` and `retest_reliability()`, and document why.
+16. Are the scaffolders (`use_cnp_method()`, `use_cnp_simulation()`) exported
+    for any user, or internal tools for package maintainers?
+17. Store simulation results per condition as `.rds` (base R) or in one
+    table at the end? Per-condition files allow resuming; decide the format.
 
-## 13. References for S3 design
+## 13. References
+
+### Simulation studies and reliability
+
+- Morris, T. P., White, I. R., & Crowther, M. J. (2019). Using simulation
+  studies to evaluate statistical methods. *Statistics in Medicine*, 38,
+  2074–2102. (ADEMP; performance measures and their MCSE.)
+- Siepe, B. S., et al. (2024). Simulation studies for methodological research
+  in psychology: A standardized template for planning, preregistration, and
+  reporting. *Psychological Methods*.
+- Chalmers, R. P., & Adkins, M. C. (2020). Writing effective and reliable
+  Monte Carlo simulations with the SimDesign package. *The Quantitative
+  Methods for Psychology*, 16, 248–280. (Generate/analyse/summarise.)
+- Rücker, G., & Schwarzer, G. (2014). Presenting simulation results in a
+  nested loop plot. *BMC Medical Research Methodology*, 14, 129.
+- Shrout, P. E., & Fleiss, J. L. (1979). Intraclass correlations: Uses in
+  assessing rater reliability. *Psychological Bulletin*, 86, 420–428.
+- Koo, T. K., & Li, M. Y. (2016). A guideline of selecting and reporting
+  intraclass correlation coefficients for reliability research. *Journal of
+  Chiropractic Medicine*, 15, 155–163.
+
+### S3 design
 
 - Wickham, *Advanced R* (2nd ed.), ch. 13 "S3" — https://adv-r.hadley.nz/s3.html
   and ch. 16 "Trade-offs" — https://adv-r.hadley.nz/oo-tradeoffs.html

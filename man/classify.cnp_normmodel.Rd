@@ -12,6 +12,7 @@
   higher_is_better = TRUE,
   breaks = NULL,
   labels = NULL,
+  at_boundary = NULL,
   ...
 )
 }
@@ -38,6 +39,13 @@ default; then don't give \code{alpha} or \code{higher_is_better}.}
 
 \item{labels}{Character vector of category names, one fewer than \code{breaks}.
 Required when \code{breaks} is given; otherwise overrides the default labels.}
+
+\item{at_boundary}{Only with \code{breaks}: the category a percentile exactly at
+a break goes in, \code{"above"} (default: values strictly below a break belong
+to the previous category) or \code{"below"}. Use \code{"below"} when the abnormal
+categories are in the upper tail (e.g. errors), so that a score at the
+threshold is not abnormal. With \code{alpha}/\code{higher_is_better} the model class
+sets it, and giving it is an error.}
 
 \item{...}{Unused.}
 }
@@ -68,8 +76,15 @@ percentiles, never p-values; \code{alpha} is what links them to a test.
 For the Crawford methods, classifying at \code{alpha} gives the same verdict as
 the one-tailed test at \code{alpha}, because the one-tailed p equals the
 percentile. A score is classified as abnormal exactly when it is on the
-abnormal side of \link[=cutoff.cnp_normmodel]{cutoff()} (a score equal to the
-cut-off counts as abnormal): the two verbs share the same breaks.
+abnormal side of \link[=cutoff.cnp_normmodel]{cutoff()}: the two verbs share the
+same breaks.
+
+\strong{The threshold itself is never abnormal.} A score exactly at the cut-off
+is "normal", in both directions: with \code{higher_is_better = TRUE} a score is
+abnormal when its percentile is below \code{alpha}, with \code{FALSE} when it is above
+\code{1 - alpha} (as in "p < alpha", or in the clinical labels where e.g. a
+standard score of 70 is no longer "exceptionally low"). With explicit
+\code{breaks}, set the same rule with \code{at_boundary}.
 }
 \examples{
 fit <- crawfordhowell_sc(c(10, 12, 14, 16, 18))
@@ -89,6 +104,13 @@ cnp:::classify(fit, y = c(2, 26), higher_is_better = FALSE)
 cnp:::classify(fit, y = c(2, 8, 14),
                breaks = c(0, .05, .10, 1),
                labels = c("impaired", "borderline", "normal"))
+
+# Custom categories in the upper tail (e.g. errors): "below" keeps a score
+# exactly at a threshold out of the more abnormal category
+cnp:::classify(fit, y = c(14, 20, 26),
+               breaks = c(0, .90, .95, 1),
+               labels = c("normal", "borderline", "impaired"),
+               at_boundary = "below")
 }
 \seealso{
 \code{\link[=cutoff.cnp_normmodel]{cutoff.cnp_normmodel()}} for the raw scores at the same breaks;

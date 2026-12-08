@@ -33,9 +33,11 @@ estimate of abnormality). For this method it equals the one-tailed lower
 p-value of the test, so \code{predict()} returns both with the same value.
 
 \strong{Classification.} By default \code{classify()} calls a score "impaired" when
-its percentile is at or below \code{alpha} (breaks \code{c(0, alpha, 1)}). With
+its percentile is below \code{alpha} (breaks \code{c(0, alpha, 1)}). With
 \code{higher_is_better = FALSE} (e.g. error counts) the abnormal tail is the
-upper one: breaks \code{c(0, 1 - alpha, 1)}, labels "normal" / "impaired".
+upper one: breaks \code{c(0, 1 - alpha, 1)}, labels "normal" / "impaired", and a
+score is "impaired" when its percentile is above \code{1 - alpha}. A percentile
+exactly at the threshold is never "impaired".
 
 The model has no covariates, so \code{newdata} is unused in its methods: pass the
 patient's score(s) as \code{y}.

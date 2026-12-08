@@ -207,8 +207,7 @@ generic.
 
 `cutoff()` takes no `y` (there is no patient) and no `labels` (it returns
 scores, not categories). It returns the score at each **interior** break; a
-score equal to the cut-off falls in the abnormal category, as in
-`classify()`.
+score equal to the cut-off is never abnormal, as in `classify()`.
 
 ### Thresholds: `breaks` are percentiles, `alpha` is the shortcut
 
@@ -233,13 +232,26 @@ Decided 2026-12-07; applies to both `classify()` and `cutoff()`.
   "impaired" exactly when it is on the abnormal side of `cutoff()`.
 - Explicit `breaks` must increase from 0 to 1 with at least one cut point in
   between (`c(0, .05, 1)`); `cutoff()` returns the score at each interior
-  break. A score equal to a cut-off falls in the abnormal category, in both
+  break. **A score equal to a cut-off is never abnormal**, in both
   directions: each class's breaks carry `at_boundary`, which says which
-  interval a percentile exactly at a break goes in (`"below"` in the lower
-  tail, `"above"` in the upper one). `classify()` maps it onto `cut()`'s
-  `right` argument (`right = at_boundary == "below"`). Explicit user `breaks`
-  get `"below"`. (Renamed 2026-12-08 from `right`, which mirrored `cut()` but
-  did not say what it decides.)
+  interval a percentile exactly at a break goes in (`"above"` in the lower
+  tail, `"below"` in the upper one, i.e. always the normal side).
+  `classify()` maps it onto `cut()`'s `right` argument
+  (`right = at_boundary == "below"`). Explicit user `breaks` get `"above"`
+  by default (values strictly below a break belong to the previous class);
+  `classify(..., at_boundary = "below")` sets the other side, e.g. for
+  upper-tail categories. `at_boundary` is a user argument only with
+  `breaks`; with `alpha`/`higher_is_better` the class sets it. `cutoff()`
+  has no `at_boundary`: the cut-off score is the same either way. (Renamed
+  2026-12-08 from `right`, which mirrored `cut()` but did not say what it
+  decides.)
+- *Changed 2026-12-08* (it was: the threshold counts as abnormal). The new
+  rule is "p < alpha", "below the 5th percentile", and agrees with the
+  clinical labels: AACN (Guilmette et al., 2020: SS < 70 is "exceptionally
+  low", 70 is "below average"), Wechsler ("69 and below"), Heaton (impaired is
+  T < 40), and the Equivalent Scores (ES 0 is "below the outer tolerance
+  limit"). It matters only where ties at the cut-off are possible: integer
+  scores, empirical percentile norms (step 6), ES.
 
 ## 3. Four layers
 

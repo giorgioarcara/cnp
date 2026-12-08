@@ -100,8 +100,14 @@
 # `breaks` without labels (cutoff() needs none).
 #' @noRd
 .resolve_breaks <- function(object, alpha, higher_is_better, breaks = NULL,
-                            labels = NULL, shortcut_given = FALSE) {
+                            labels = NULL, at_boundary = NULL,
+                            shortcut_given = FALSE) {
   if (is.null(breaks)) {
+    if (!is.null(at_boundary)) {
+      stop("`at_boundary` can only be given with `breaks`: with ",
+           "`alpha`/`higher_is_better` the model class sets it.",
+           call. = FALSE)
+    }
     stopifnot(is.numeric(alpha), length(alpha) == 1, alpha > 0, alpha < 1,
               is.logical(higher_is_better), length(higher_is_better) == 1,
               !is.na(higher_is_better))
@@ -122,9 +128,12 @@
     stop("`breaks` must be increasing percentiles from 0 to 1, with at least ",
          "one cut point in between (e.g. `c(0, .05, 1)`).", call. = FALSE)
   }
-  # A percentile exactly at a break goes in the interval below it, i.e. the
-  # boundary counts as abnormal in the lower tail.
-  list(breaks = breaks, labels = labels, at_boundary = "below")
+  # By default a percentile exactly at a break goes in the interval above it:
+  # values strictly below a break belong to the previous class, so in the lower
+  # tail the threshold is not impaired. Use "below" for upper-tail breaks.
+  if (is.null(at_boundary)) at_boundary <- "above"
+  list(breaks = breaks, labels = labels,
+       at_boundary = .check_at_boundary(at_boundary))
 }
 
 # `at_boundary` says which interval a percentile exactly at a break goes in:
@@ -190,8 +199,15 @@ classify <- function(object, ...) UseMethod("classify")
 #' For the Crawford methods, classifying at `alpha` gives the same verdict as
 #' the one-tailed test at `alpha`, because the one-tailed p equals the
 #' percentile. A score is classified as abnormal exactly when it is on the
-#' abnormal side of [cutoff()][cutoff.cnp_normmodel] (a score equal to the
-#' cut-off counts as abnormal): the two verbs share the same breaks.
+#' abnormal side of [cutoff()][cutoff.cnp_normmodel]: the two verbs share the
+#' same breaks.
+#'
+#' **The threshold itself is never abnormal.** A score exactly at the cut-off
+#' is "normal", in both directions: with `higher_is_better = TRUE` a score is
+#' abnormal when its percentile is below `alpha`, with `FALSE` when it is above
+#' `1 - alpha` (as in "p < alpha", or in the clinical labels where e.g. a
+#' standard score of 70 is no longer "exceptionally low"). With explicit
+#' `breaks`, set the same rule with `at_boundary`.
 #'
 #' @param object A fitted `cnp` normative model.
 #' @param newdata A data.frame of covariates, one row per case, or `NULL` for
@@ -209,6 +225,12 @@ classify <- function(object, ...) UseMethod("classify")
 #'   default; then don't give `alpha` or `higher_is_better`.
 #' @param labels Character vector of category names, one fewer than `breaks`.
 #'   Required when `breaks` is given; otherwise overrides the default labels.
+#' @param at_boundary Only with `breaks`: the category a percentile exactly at
+#'   a break goes in, `"above"` (default: values strictly below a break belong
+#'   to the previous category) or `"below"`. Use `"below"` when the abnormal
+#'   categories are in the upper tail (e.g. errors), so that a score at the
+#'   threshold is not abnormal. With `alpha`/`higher_is_better` the model class
+#'   sets it, and giving it is an error.
 #' @param ... Unused.
 #' @return An ordered factor of verdicts, one per case, with the estimated
 #'   percentiles as attribute `"percentile"`.
@@ -233,12 +255,21 @@ classify <- function(object, ...) UseMethod("classify")
 #' cnp:::classify(fit, y = c(2, 8, 14),
 #'                breaks = c(0, .05, .10, 1),
 #'                labels = c("impaired", "borderline", "normal"))
+#'
+#' # Custom categories in the upper tail (e.g. errors): "below" keeps a score
+#' # exactly at a threshold out of the more abnormal category
+#' cnp:::classify(fit, y = c(14, 20, 26),
+#'                breaks = c(0, .90, .95, 1),
+#'                labels = c("normal", "borderline", "impaired"),
+#'                at_boundary = "below")
 classify.cnp_normmodel <- function(object, newdata = NULL, y, alpha = 0.05,
                                    higher_is_better = TRUE,
-                                   breaks = NULL, labels = NULL, ...) {
+                                   breaks = NULL, labels = NULL,
+                                   at_boundary = NULL, ...) {
   br <- .resolve_breaks(object, alpha = alpha,
                         higher_is_better = higher_is_better,
                         breaks = breaks, labels = labels,
+                        at_boundary = at_boundary,
                         shortcut_given = !missing(alpha) ||
                           !missing(higher_is_better))
   if (is.null(br$labels)) {
@@ -294,9 +325,9 @@ cutoff <- function(object, ...) UseMethod("cutoff")
 #' two scores. For a one-sided Crawford test, `alpha` is both the
 #' significance level and the percentile.
 #'
-#' A score **equal** to a cut-off falls in the abnormal category, in both
-#' directions: with `higher_is_better = TRUE`, scores at or below the cut-off
-#' are abnormal; with `FALSE`, scores at or above it.
+#' A score **equal** to a cut-off is never abnormal, in both directions: with
+#' `higher_is_better = TRUE`, scores strictly below the cut-off are abnormal;
+#' with `FALSE`, scores strictly above it.
 #'
 #' There is no `y` (no patient is involved) and no `labels` (the result is
 #' scores, not categories).
@@ -322,7 +353,7 @@ cutoff <- function(object, ...) UseMethod("cutoff")
 #' @examples
 #' fit <- crawfordhowell_sc(c(10, 12, 14, 16, 18))
 #'
-#' # Default: scores at or below the 5th percentile are "impaired"
+#' # Default: scores below the 5th percentile are "impaired"
 #' cnp:::cutoff(fit)
 #'
 #' # A more lenient threshold
@@ -334,8 +365,9 @@ cutoff <- function(object, ...) UseMethod("cutoff")
 #' # Explicit breaks, e.g. with a borderline band: two cut-offs
 #' cnp:::cutoff(fit, breaks = c(0, .05, .10, 1))
 #'
-#' # The two verbs agree: a score at the cut-off is classified as impaired
-#' cnp:::classify(fit, y = cnp:::cutoff(fit))
+#' # The two verbs agree: a score at the cut-off is not impaired
+#' # (the first "normal" score), one just below it is
+#' cnp:::classify(fit, y = cnp:::cutoff(fit) - c(0, 0.01))
 cutoff.cnp_normmodel <- function(object, newdata = NULL, alpha = 0.05,
                                  higher_is_better = TRUE, breaks = NULL, ...) {
   br <- .resolve_breaks(object, alpha = alpha,

@@ -68,9 +68,10 @@ directions**:
 - `cutoff()` starts from **the rule**. It turns the break into a raw score:
   the boundary itself, with no patient involved.
 
-  `cutoff(fit)` → `6.615`: every score at or below 6.615 is "impaired".
+  `cutoff(fit)` → `6.615`: every score below 6.615 is "impaired" (6.615
+  itself is not: the threshold is never impaired).
 
-So `classify(fit, y)` gives "impaired" exactly when `y <= cutoff(fit)`. They
+So `classify(fit, y)` gives "impaired" exactly when `y < cutoff(fit)`. They
 must use the same breaks; otherwise a clinician reading a norm table
 (`cutoff`) and the software (`classify`) would disagree on the same patient.
 
@@ -198,9 +199,12 @@ are, so each verb computes `shortcut_given = !missing(alpha) ||
   `higher_is_better = FALSE` added, `cutoff()` and `classify()` both stop;
 - malformed `breaks` are rejected;
 - the two verbs agree at the boundary in both directions: a score equal to
-  the cut-off is "impaired", one 0.01 inside the normal range is "normal";
-  with three categories, the two cut-offs fall in "impaired" and
-  "borderline".
+  the cut-off is "normal" (the threshold is never impaired, changed
+  2026-12-08), one 0.01 inside the abnormal range is "impaired"; with three
+  categories, 0.01 below each cut-off is the lower category and 0.01 above
+  it the upper one. (The exact round trip `classify(fit, cutoff(fit))` is
+  tested only at .05 and .95: at .10, `pt(qt(.10))` comes back 1.4e-17
+  below .10, so the cut-off itself lands in the lower category.)
 
 **Left for later.** For models with covariates (Step 3), `cutoff()` should
 return `newdata` plus one column per break (the norm table). The current
@@ -330,6 +334,12 @@ larger file.
 - make `reliability = "regression"` delegate to `crawford_reg(xt1 ~ xt0)`;
 - then **delete** `classify.cnp_rci()` (the parent method now handles it) and
   the copy of `cg_prediction()` in `rci.R`.
+- **Boundary rule** (2026-12-08): the threshold is never abnormal, so the
+  draft's `z <= -crit` / `z >= crit` becomes strict. With two-sided breaks a
+  single `at_boundary` is not enough: `alpha/2` needs `"above"` and
+  `1 - alpha/2` needs `"below"` (both boundaries go to "no change").
+  `at_boundary` must then become per-break (a vector, one value per interior
+  break) or gain a value such as `"inward"`; decide here.
 
 **Done when:** the existing `test-rci.R` passes with as few changes as
 possible. Every test you have to change is a behaviour change: write down

@@ -87,9 +87,11 @@ new_crawfordhowell_sc <- function(mean, sd, n, se = crawfordhowell_se(sd, n),
 #' p-value of the test, so `predict()` returns both with the same value.
 #'
 #' **Classification.** By default `classify()` calls a score "impaired" when
-#' its percentile is at or below `alpha` (breaks `c(0, alpha, 1)`). With
+#' its percentile is below `alpha` (breaks `c(0, alpha, 1)`). With
 #' `higher_is_better = FALSE` (e.g. error counts) the abnormal tail is the
-#' upper one: breaks `c(0, 1 - alpha, 1)`, labels "normal" / "impaired".
+#' upper one: breaks `c(0, 1 - alpha, 1)`, labels "normal" / "impaired", and a
+#' score is "impaired" when its percentile is above `1 - alpha`. A percentile
+#' exactly at the threshold is never "impaired".
 #'
 #' The model has no covariates, so `newdata` is unused in its methods: pass the
 #' patient's score(s) as `y`.
@@ -161,17 +163,17 @@ print.cnp_crawfordhowell_sc <- function(x, ...) {
 
 # Default breaks (used by classify() and cutoff()): one-sided at `alpha`, in
 # the abnormal tail. `at_boundary` puts a percentile exactly at the break in
-# the impaired category, in both directions.
+# the normal category, in both directions: the threshold is never impaired.
 #' @export
 #' @noRd
 .default_breaks.cnp_crawfordhowell_sc <- function(object, alpha,
                                                   higher_is_better, ...) {
   if (higher_is_better) {
     list(breaks = c(0, alpha, 1), labels = c("impaired", "normal"),
-         at_boundary = "below")
+         at_boundary = "above")
   } else {
     list(breaks = c(0, 1 - alpha, 1), labels = c("normal", "impaired"),
-         at_boundary = "above")
+         at_boundary = "below")
   }
 }
 

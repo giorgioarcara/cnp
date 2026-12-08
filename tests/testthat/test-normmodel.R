@@ -35,7 +35,7 @@ test_that(".resolve_breaks uses the class defaults when no breaks are given", {
   br <- .resolve_breaks(fit, alpha = 0.05, higher_is_better = TRUE)
   expect_equal(br$breaks, c(0, 0.05, 1))
   expect_equal(br$labels, c("impaired", "normal"))
-  expect_equal(br$at_boundary, "below")
+  expect_equal(br$at_boundary, "above")
 })
 
 test_that(".resolve_breaks passes explicit breaks through, labels optional", {
@@ -44,7 +44,20 @@ test_that(".resolve_breaks passes explicit breaks through, labels optional", {
                         breaks = c(0, .05, .10, 1))
   expect_equal(br$breaks, c(0, .05, .10, 1))
   expect_null(br$labels)
+  expect_equal(br$at_boundary, "above")
+})
+
+test_that(".resolve_breaks takes at_boundary only with explicit breaks", {
+  fit <- crawfordhowell_sc(c(10, 12, 14, 16, 18))
+  br <- .resolve_breaks(fit, alpha = 0.05, higher_is_better = TRUE,
+                        breaks = c(0, .05, 1), at_boundary = "below")
   expect_equal(br$at_boundary, "below")
+  expect_error(.resolve_breaks(fit, alpha = 0.05, higher_is_better = TRUE,
+                               at_boundary = "below"),
+               "only be given with `breaks`")
+  expect_error(.resolve_breaks(fit, alpha = 0.05, higher_is_better = TRUE,
+                               breaks = c(0, .05, 1), at_boundary = "lower"),
+               "at_boundary")
 })
 
 test_that(".check_at_boundary accepts only \"below\" or \"above\"", {

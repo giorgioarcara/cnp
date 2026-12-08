@@ -52,9 +52,9 @@ always percentiles, never p-values: a two-sided p-value would correspond to
 two scores. For a one-sided Crawford test, \code{alpha} is both the
 significance level and the percentile.
 
-A score \strong{equal} to a cut-off falls in the abnormal category, in both
-directions: with \code{higher_is_better = TRUE}, scores at or below the cut-off
-are abnormal; with \code{FALSE}, scores at or above it.
+A score \strong{equal} to a cut-off is never abnormal, in both directions: with
+\code{higher_is_better = TRUE}, scores strictly below the cut-off are abnormal;
+with \code{FALSE}, scores strictly above it.
 
 There is no \code{y} (no patient is involved) and no \code{labels} (the result is
 scores, not categories).
@@ -62,7 +62,7 @@ scores, not categories).
 \examples{
 fit <- crawfordhowell_sc(c(10, 12, 14, 16, 18))
 
-# Default: scores at or below the 5th percentile are "impaired"
+# Default: scores below the 5th percentile are "impaired"
 cnp:::cutoff(fit)
 
 # A more lenient threshold
@@ -74,8 +74,9 @@ cnp:::cutoff(fit, higher_is_better = FALSE)
 # Explicit breaks, e.g. with a borderline band: two cut-offs
 cnp:::cutoff(fit, breaks = c(0, .05, .10, 1))
 
-# The two verbs agree: a score at the cut-off is classified as impaired
-cnp:::classify(fit, y = cnp:::cutoff(fit))
+# The two verbs agree: a score at the cut-off is not impaired
+# (the first "normal" score), one just below it is
+cnp:::classify(fit, y = cnp:::cutoff(fit) - c(0, 0.01))
 }
 \seealso{
 \code{\link[=classify.cnp_normmodel]{classify.cnp_normmodel()}} for verdicts at the same breaks.

@@ -160,18 +160,18 @@ print.cnp_crawfordhowell_sc <- function(x, ...) {
 }
 
 # Default breaks (used by classify() and cutoff()): one-sided at `alpha`, in
-# the abnormal tail. `right` is chosen so a percentile exactly at the boundary
-# counts as impaired in both directions.
+# the abnormal tail. `at_boundary` puts a percentile exactly at the break in
+# the impaired category, in both directions.
 #' @export
 #' @noRd
 .default_breaks.cnp_crawfordhowell_sc <- function(object, alpha,
                                                   higher_is_better, ...) {
   if (higher_is_better) {
     list(breaks = c(0, alpha, 1), labels = c("impaired", "normal"),
-         right = TRUE)
+         at_boundary = "below")
   } else {
     list(breaks = c(0, 1 - alpha, 1), labels = c("normal", "impaired"),
-         right = FALSE)
+         at_boundary = "above")
   }
 }
 

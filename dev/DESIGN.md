@@ -234,7 +234,12 @@ Decided 2026-12-07; applies to both `classify()` and `cutoff()`.
 - Explicit `breaks` must increase from 0 to 1 with at least one cut point in
   between (`c(0, .05, 1)`); `cutoff()` returns the score at each interior
   break. A score equal to a cut-off falls in the abnormal category, in both
-  directions (`right = TRUE` in the lower tail, `FALSE` in the upper one).
+  directions: each class's breaks carry `at_boundary`, which says which
+  interval a percentile exactly at a break goes in (`"below"` in the lower
+  tail, `"above"` in the upper one). `classify()` maps it onto `cut()`'s
+  `right` argument (`right = at_boundary == "below"`). Explicit user `breaks`
+  get `"below"`. (Renamed 2026-12-08 from `right`, which mirrored `cut()` but
+  did not say what it decides.)
 
 ## 3. Four layers
 
@@ -280,7 +285,7 @@ population, not a test result (see §2, "Four quantities").
 
 Each subclass also supplies its constructor, `print()`, and its default
 `breaks` / `labels`, through
-`.default_breaks(object, alpha, higher_is_better) -> list(breaks, labels, right)`.
+`.default_breaks(object, alpha, higher_is_better) -> list(breaks, labels, at_boundary)`.
 Both `classify()` and `cutoff()` read them through the parent helper
 `.resolve_breaks()`, so a class states its defaults once. The parent class `cnp_normmodel` implements
 `predict()`, `classify()` and `cutoff()` **once** on top of the contract, plus

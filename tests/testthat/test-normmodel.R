@@ -35,7 +35,7 @@ test_that(".resolve_breaks uses the class defaults when no breaks are given", {
   br <- .resolve_breaks(fit, alpha = 0.05, higher_is_better = TRUE)
   expect_equal(br$breaks, c(0, 0.05, 1))
   expect_equal(br$labels, c("impaired", "normal"))
-  expect_true(br$right)
+  expect_equal(br$at_boundary, "below")
 })
 
 test_that(".resolve_breaks passes explicit breaks through, labels optional", {
@@ -44,7 +44,15 @@ test_that(".resolve_breaks passes explicit breaks through, labels optional", {
                         breaks = c(0, .05, .10, 1))
   expect_equal(br$breaks, c(0, .05, .10, 1))
   expect_null(br$labels)
-  expect_true(br$right)
+  expect_equal(br$at_boundary, "below")
+})
+
+test_that(".check_at_boundary accepts only \"below\" or \"above\"", {
+  expect_equal(.check_at_boundary("below"), "below")
+  expect_equal(.check_at_boundary("above"), "above")
+  expect_error(.check_at_boundary("lower"), "at_boundary")
+  expect_error(.check_at_boundary(TRUE), "at_boundary")
+  expect_error(.check_at_boundary(NULL), "at_boundary")
 })
 
 test_that(".resolve_breaks rejects breaks together with the shortcut", {

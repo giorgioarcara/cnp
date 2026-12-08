@@ -175,7 +175,7 @@ the cut-off table. Without `cutoff()`, every method would need its own
 
 | function | role |
 |---|---|
-| `.default_breaks(object, alpha, higher_is_better)` | **one method per class**: the class's default breaks, labels and `right`. Renamed from `.classify_defaults()`, because both verbs use it. |
+| `.default_breaks(object, alpha, higher_is_better)` | **one method per class**: the class's default breaks, labels and `at_boundary` (renamed from `right` on 2026-12-08). Renamed from `.classify_defaults()`, because both verbs use it. |
 | `.resolve_breaks(object, alpha, higher_is_better, breaks, labels, shortcut_given)` | **one, on the parent class**: turns what the user typed into the breaks. No `breaks` → asks `.default_breaks()`; explicit `breaks` → checks them (increasing, 0 to 1, at least one cut point in between) and uses them. Raises the "not both" error. |
 | `classify.cnp_normmodel()` | resolves the breaks, then cuts the patient's percentile at them. Still requires `labels` with explicit `breaks`. |
 | `cutoff.cnp_normmodel(object, newdata = NULL, alpha, higher_is_better, breaks)` | resolves the breaks, keeps the interior ones, returns `.ref_quantile()` at them, named like `quantile()` (`"5%"`). No `y` (no patient), no `labels` (scores, not categories). |

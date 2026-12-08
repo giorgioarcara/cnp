@@ -75,7 +75,7 @@
   UseMethod(".ref_quantile")
 }
 
-# Default breaks of a model class: list(breaks, labels, right) on the
+# Default breaks of a model class: list(breaks, labels, at_boundary) on the
 # percentile scale, built from `alpha` and `higher_is_better`. Each class
 # supplies one method; both verbs read it through .resolve_breaks(), so a class
 # states its defaults once. The default method asks the user for `breaks`.
@@ -96,7 +96,7 @@
 # class turns into its default breaks, or explicit `breaks` on the percentile
 # scale; not both. `shortcut_given` must be computed by the calling verb with
 # missing(), because only the verb can see whether its arguments were typed.
-# Returns list(breaks, labels, right); `labels` is NULL if the user gave
+# Returns list(breaks, labels, at_boundary); `labels` is NULL if the user gave
 # `breaks` without labels (cutoff() needs none).
 #' @noRd
 .resolve_breaks <- function(object, alpha, higher_is_better, breaks = NULL,
@@ -108,6 +108,7 @@
     out <- .default_breaks(object, alpha = alpha,
                            higher_is_better = higher_is_better)
     if (!is.null(labels)) out$labels <- labels
+    out$at_boundary <- .check_at_boundary(out$at_boundary)
     return(out)
   }
 
@@ -121,9 +122,21 @@
     stop("`breaks` must be increasing percentiles from 0 to 1, with at least ",
          "one cut point in between (e.g. `c(0, .05, 1)`).", call. = FALSE)
   }
-  # Closed on the right: a percentile exactly at a break falls in the lower
-  # category, i.e. the boundary counts as abnormal in the lower tail.
-  list(breaks = breaks, labels = labels, right = TRUE)
+  # A percentile exactly at a break goes in the interval below it, i.e. the
+  # boundary counts as abnormal in the lower tail.
+  list(breaks = breaks, labels = labels, at_boundary = "below")
+}
+
+# `at_boundary` says which interval a percentile exactly at a break goes in:
+# "below" (the interval below the break) or "above". Checked here so a typo
+# in a class's .default_breaks() is an error, not a silent wrong category.
+#' @noRd
+.check_at_boundary <- function(at_boundary) {
+  if (!is.character(at_boundary) || length(at_boundary) != 1 ||
+      !at_boundary %in% c("below", "above")) {
+    stop("`at_boundary` must be \"below\" or \"above\".", call. = FALSE)
+  }
+  at_boundary
 }
 
 ## =====================================================================
@@ -234,7 +247,10 @@ classify.cnp_normmodel <- function(object, newdata = NULL, y, alpha = 0.05,
 
   pct <- .ref_cdf(object, newdata, y)$percentile
   out <- cut(pct, breaks = br$breaks, labels = br$labels,
-             include.lowest = TRUE, right = br$right, ordered_result = TRUE)
+             include.lowest = TRUE,
+             # cut()'s `right = TRUE` closes intervals on the right, so a value
+             # at a break goes in the interval below it.
+             right = br$at_boundary == "below", ordered_result = TRUE)
   attr(out, "percentile") <- pct
   out
 }

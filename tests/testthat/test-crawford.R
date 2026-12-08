@@ -92,9 +92,12 @@ test_that("a percentile exactly at the boundary counts as impaired", {
   fit <- make_fit()
   p8  <- .ref_cdf(fit, y = 8)$percentile
   expect_equal(as.character(classify(fit, y = 8, alpha = p8)), "impaired")
-  # Upper tail: intervals closed on the left, so the boundary is "impaired"
-  expect_true(.default_breaks(fit, 0.05, higher_is_better = TRUE)$right)
-  expect_false(.default_breaks(fit, 0.05, higher_is_better = FALSE)$right)
+  # The boundary goes in the impaired interval: below it in the lower tail,
+  # above it in the upper tail
+  expect_equal(.default_breaks(fit, 0.05, higher_is_better = TRUE)$at_boundary,
+               "below")
+  expect_equal(.default_breaks(fit, 0.05, higher_is_better = FALSE)$at_boundary,
+               "above")
   expect_equal(as.character(classify(fit, y = 8, breaks = c(0, p8, 1),
                                      labels = c("a", "b"))), "a")
 })

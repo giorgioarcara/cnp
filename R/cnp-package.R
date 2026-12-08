@@ -1,10 +1,10 @@
-#' cnp: Clinical NeuroPsychology normative data methods
+#' cnp: Clinical Neuropsychology Psychometrics
 #'
-#' Functions for psychometric normative data in clinical neuropsychology,
-#' including regression-based adjustment methods (Arcara 2024, Capitani
-#' 1987), the Equivalent Scores classification method, data-simulation
-#' helpers for testing/teaching these methods, and helpers to simulate true
-#' and observed scores with a given reliability (Classical Test Theory).
+#' The package contains functions for clinical neuropsychology psychometrics,
+#' from basic functions to derive thresholds and apply single case analysis (e.g. Crawford & Howell, 1998)
+#' to the implementation of different regression-based norming methods (Capitani
+#' 1987, Arcara 2024), or for reliable change. The package also contains functions for different data
+#' generation mechanism, to test existing and new methods.
 #'
 #' @keywords internal
 #' @importFrom stats lm coef residuals AIC step na.omit rnorm dnorm pnorm qnorm pbeta poly

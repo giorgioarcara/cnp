@@ -1,6 +1,6 @@
 Package: cnp
 Title: Clinical Neuropsychology Psychometrics
-Version: 0.1.0
+Version: 0.2.0
 Authors@R:
     person("Giorgio", "Arcara", , "giorgio.arcara@gmail.com", role = c("aut", "cre"))
 Description: Functions for clinical neuropsychology psychometrics, from basic
